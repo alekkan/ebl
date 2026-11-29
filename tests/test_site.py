@@ -1847,6 +1847,11 @@ with sync_playwright() as pw:
         try: s.page.wait_for_selector("#feed .f-cup", timeout=8000)
         except Exception: pass
         check("лента: у похода участников кубка — строка «Кубок» с очками каждого", "Кубок" in cup_feed(cupv) and "Шурик +6" in cup_feed(cupv) and "Витёк +6" in cup_feed(cupv), cup_feed(cupv))
+        champ_feed = lambda v: s.js(f"() => document.querySelector('[data-long=\"{v}\"]')?.closest('.frow')?.querySelector('.f-split:not(.f-cup)')?.innerText || ''")
+        check("лента: у ника в скобках за что очки — только бонусы, без «поход» и «общественная» (29.11)",
+              "Шурик +6 (" in cup_feed(cupv) and "встреча команды" in cup_feed(cupv) and "долгая" in cup_feed(cupv)
+              and "общественная" not in cup_feed(cupv) and "поход" not in cup_feed(cupv).split("(", 1)[1]
+              and "долгая" in champ_feed(cupv) and "встреча команды" not in champ_feed(cupv), (cup_feed(cupv), champ_feed(cupv)))
         s.view("cup")
         try: s.page.wait_for_selector("#cupRounds .br-more", timeout=8000)
         except Exception: pass
