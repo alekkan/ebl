@@ -2810,11 +2810,18 @@
       const btn = sec && D.live ? ` <button type="button" class="cup-longbtn" data-long="${v.id}">${v.longOk ? "Снять подтверждение" : "Подтвердить долгую"}</button>` : "";
       return `<${tag} class="cup-long">${v.longOk ? `<span class="cup-longok">🔥 долгая подтверждена</span>` : `<span class="cup-wait">🔥 долгая ждёт подтверждения — ответ на сообщение о походе через 2,5 часа</span>`}${btn}</${tag}>`;
     };
+    // за что очки (29.11): только бонусы — поход и общественная есть почти у каждой бани, их не пишем
+    const WHY = { unique: "уникальная", ultra: "ультра", region: "новый регион", country: "новая страна", long: "долгая", team: "встреча команды" };
+    const why = (lines) => {
+      const w = (lines || []).filter(([k, n]) => n && k !== "visit" && k !== "public")
+        .map(([k, n]) => k === "company" ? `компания ${"К".repeat(Math.min(3, n))}` : WHY[k] || k);
+      return w.length ? ` <small class="f-pt-why">(${esc(w.join(", "))})</small>` : "";
+    };
     // очки кубка за поход (24.11) — отдельной строкой под очками чемпионата, только у участников кубка; ноль — не в зачёте
     const cupLine = (v, who) => {
       const got = who.filter((n) => v.cupPts?.[n] != null);
       if (!cup || !got.length) return "";
-      return `<div class="f-split f-cup"><span>🏆 Кубок:</span>${got.some((n) => v.cupPts[n]) ? got.map((n) => `<span class="f-pt${n === myNick ? " me" : ""}">${esc(n)} <b>+${v.cupPts[n]}</b></span>`).join("") : "<span>не в зачёте</span>"}</div>`;
+      return `<div class="f-split f-cup"><span>🏆 Кубок:</span>${got.some((n) => v.cupPts[n]) ? got.map((n) => `<span class="f-pt${n === myNick ? " me" : ""}">${esc(n)} <b>+${v.cupPts[n]}</b>${why(v.cupWhy?.[n])}</span>`).join("") : "<span>не в зачёте</span>"}</div>`;
     };
     // комментарии к походу (23.11): участники лиги, только текст; свой удаляет автор, любой — Комиссия
     const cmtTime = (at) => { const t = mskIso(at); return `${t.slice(8, 10)}.${t.slice(5, 7)} ${t.slice(11, 16)}`; };
@@ -2870,7 +2877,7 @@
           ${r.text ? `<div class="f-rate"><blockquote class="f-rv" title="Нажми — отзыв целиком"><span>${esc(r.text)}</span></blockquote></div>` : ""}</div><span class="rv-rate">${fmt(r.score) ? `<b>${fmt(r.score)}</b>` : ""}${fanSvg(r.score)}</span></div>`;
       }
       const v = e.v, b = byId.get(v.bathId), who = people(v);
-      const split = who.map((n) => `<span class="f-pt${n === myNick ? " me" : ""}">${esc(n)}${v.pts?.[n] != null ? ` <b>+${fmt(v.pts[n])}</b>` : ""}</span>`).join("");
+      const split = who.map((n) => `<span class="f-pt${n === myNick ? " me" : ""}">${esc(n)}${v.pts?.[n] != null ? ` <b>+${fmt(v.pts[n])}</b>${why(v.why?.[n])}` : ""}</span>`).join("");
       const rejected = v.status === "rejected";
       return `<div class="frow${rejected ? " rejected" : ""}">${stack(who)}<div class="f-main">
           <a class="f-title" href="#map" data-bath="${v.bathId}">${esc(b?.name || v.bathName || "баня")}</a>

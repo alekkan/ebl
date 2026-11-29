@@ -1675,6 +1675,7 @@ path.rd-link { stroke: var(--t-spa); fill: none; opacity: .8; }
 .f-pts.muted small { color: var(--ink-3); font-size: 12.5px; }
 .f-pt b { color: var(--ember); font-weight: 700; }
 .f-pt.me { font-weight: 600; }
+.frow .f-pt-why { display: inline; color: var(--ink-3); font-size: 12px; font-weight: 400; }   /* за что очки — бонусы в скобках (29.11) */
 .f-pending .post-actions { display: flex; gap: 8px; }
 .f-pending .post-actions .btn { height: 42px; border-radius: 14px; }
 .f-pending .post-actions .solid { flex: 1; justify-content: center; }
