@@ -1521,8 +1521,22 @@ def note_edits(seen, want):   # уведомление правит и кноп�
         if got: return got
         time.sleep(0.5)
     return []
+# комплаенс (30.11): Леха был в бане, Витька — нет; засчитать свой поход Леха не может, бот пишет ему в личку
 seen = len(TELEGRAM.calls)
 press_dm(f"ok:{vid}", ME, note_mid)
+check("комплаенс: Комиссия жмёт «Засчитать» на своём походе — не засчитан, в личку «Хуй там, комплаенс, епта»",
+      sql(f"select status from visits where id = {vid}") == "pending"
+      and any(m == "sendMessage" and int(p.get("chat_id") or 0) == ME and p.get("text") == "Хуй там, комплаенс, епта" for m, p in TELEGRAM.calls[seen:])
+      and sql(f"select count(*) from compliance_blocks where visit_id = {vid}") == "1", TELEGRAM.calls[seen:])
+# попытка с сайта: compliance_ping записал её и позвал бота — в личку один раз
+cb = sql(f"insert into compliance_blocks (visit_id, player_id) select {vid}, id from players where nick = 'Леха' returning id").splitlines()[0]
+seen = len(TELEGRAM.calls)
+req("POST", f"/functions/v1/tg-bot?compliance={cb}", {}); req("POST", f"/functions/v1/tg-bot?compliance={cb}", {})
+check("комплаенс с сайта: бот пишет Лехе в личку «Хуй там, комплаенс, епта» — один раз",
+      [int(p.get("chat_id") or 0) for m, p in TELEGRAM.calls[seen:] if m == "sendMessage" and p.get("text") == "Хуй там, комплаенс, епта"] == [ME], TELEGRAM.calls[seen:])
+# засчитывает Витёк (его в бане не было) — тем же путём, что кнопка: бот пишет moderated_by
+seen = len(TELEGRAM.calls)
+sql(f"update visits set status = 'ok', moderated_by = (select id from players where nick = 'Витёк'), moderated_at = now() where id = {vid}")
 wait(f"select status from visits where id = {vid}", "ok")
 after_ok = note_edits(seen, "Засчитано")
 check("…поход засчитали — кнопка долгой остаётся, кнопок решения нет",

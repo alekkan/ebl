@@ -898,8 +898,28 @@ async function submit(st: Any, lg: Any, tgId: number) {
   }
 }
 
+// комплаенс (30.11): член Комиссии не засчитывает поход, в котором был сам, — если только в бане не вся Комиссия.
+// Нарушителю — в личку. Проверяет и база (триггер visits_no_self_approve), здесь — чтобы ответить по-человечески
+const COMPLIANCE = "Хуй там, комплаенс, епта";
+const selfApproveBlocked = async (visitId: number, playerId: string) =>
+  !!(await sb.rpc("self_approve_blocked", { p_visit: visitId, p_player: playerId })).data;
+// попытка с сайта: compliance_ping в базе записал её и позвал сюда; шлём один раз на запись
+async function complianceNotice(id: number) {
+  const { data: row } = await sb.from("compliance_blocks").update({ sent_at: new Date().toISOString() }).eq("id", id).is("sent_at", null)
+    .select("player_id").maybeSingle();
+  if (!row) return false;
+  const { data: accs } = await sb.from("player_accounts").select("tg_id").eq("player_id", row.player_id).not("tg_id", "is", null);
+  for (const a of accs ?? []) await send(a.tg_id, COMPLIANCE);
+  return true;
+}
+
 async function moderate(cq: Any, me: Any, visitId: number, ok: boolean) {
   if (!me?.is_commission) return answer(cq.id, "Это кнопка для Комиссии", true);
+  if (ok && await selfApproveBlocked(visitId, me.id)) {
+    await sb.from("compliance_blocks").insert({ visit_id: visitId, player_id: me.id, sent_at: new Date().toISOString() });
+    await answer(cq.id, COMPLIANCE, true);
+    return void await send(cq.from.id, COMPLIANCE);
+  }
   const { data: v } = await sb.from("visits").select("id, status, baths(name)").eq("id", visitId).maybeSingle();
   if (!v) return answer(cq.id, "Поход не найден — возможно, его удалили");
   if (v.status !== "pending") return answer(cq.id, `Уже ${v.status === "ok" ? "засчитан" : "отклонён"}`);
@@ -2342,6 +2362,10 @@ Deno.serve(async (req) => {
   // сообщения бота о свежих походах в неё — сводку (тип) и строку решения (очки)
   // Комиссия подтвердила долгую или сняла подтверждение (триггер visits_long_ok_changed): таблицу пересчитываем, в карточке
   // похода — свежие очки в строке «Засчитано» и пометка про долгую
+  // член Комиссии нажал на сайте «Засчитать» на своём походе (compliance_ping) — ему в личку
+  if (url.searchParams.get("compliance")) {
+    return await respond(url, "sent", () => complianceNotice(Number(url.searchParams.get("compliance"))));
+  }
   if (url.searchParams.get("long")) {
     const id = Number(url.searchParams.get("long"));
     await longChanged(id);

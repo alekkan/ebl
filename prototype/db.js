@@ -403,6 +403,11 @@ window.EBLData = (() => {
       return { id: res.visit_id };
     },
 
+    // член Комиссии нажал «Засчитать» на своём походе: база запишет попытку, бот напишет ему в личку (комплаенс, 30.11)
+    async compliancePing(visitId) {
+      if (!live) return;
+      check(await sb.rpc("compliance_ping", { p_visit: visitId }));
+    },
     async moderate(visitId, status, reason) {
       if (!live) {
         const v = cache.visits.find((x) => x.id === visitId); v.status = status; store.set("visits", cache.visits); return;
