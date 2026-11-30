@@ -1889,6 +1889,13 @@ with sync_playwright() as pw:
                                      ("Шурик", "Фил", "Данюс"), ("Леха", "Ахмед", "san4ony"), ("Диман", "Хвост", "Симба")), 1):
             t = sql(f"insert into cup_teams (round, num) values (1, {num}) returning id").splitlines()[0]
             for n in nicks: sql(f"insert into cup_team_players (team_id, player_id) select {t}, id from players where nick = '{n}'")
+        # поход тура 1: после старта тура 2 его походы в сетке должны остаться (30.11 пропадали)
+        r1b = sql("insert into baths (name, status, type, country, lat, lng, precision) values ('Тест-Кубок-Тур1', 'ok', 'public', 'Россия', 55.7, 37.6, 'exact') returning id").splitlines()[0]
+        r1v = sql(f"""insert into visits (bath_id, entered_at, posted_at, duration_min, created_by, source)
+                      select {r1b}, now() - interval '1 day', now() - interval '1 day', 60, id, 'site' from players where nick = 'Ден' returning id""").splitlines()[0]
+        sql(f"insert into visit_players (visit_id, player_id) select {r1v}, id from players where nick = 'Ден'")
+        sql(f"update visits set status = 'ok' where id = {r1v}")
+        req("POST", "/functions/v1/recompute", {})
         cup_title = "() => document.getElementById('cupTitle').innerText"
         s = Site(browser, url, name="cup-next-guest")
         s.view("cup")
@@ -1933,7 +1940,13 @@ with sync_playwright() as pw:
         check("сетка кубка: пять туров столбцами до финала, в туре 1 у каждого отметка, куда пошёл, тур 2 — на двух путях, дальше — «составы после тура»",
               br["cols"] == 5 and br["row"] and br["teams"] == [6, 6, 0, 0, 0] and br["on"] == 2 and br["fate"] == 18 and br["down"] == 9 and br["win"] == 1
               and "после тура 2" in br["wait"] and "финал" in br["last"] and br["paths"] == 2, br)
-        s.page.click('#cupRounds [data-round="1"]')
+        try: s.page.wait_for_selector('#cupRounds .br-col[data-round="1"] .br-more', timeout=8000)
+        except Exception: pass
+        s.page.click('#cupRounds .br-col[data-round="1"] .br-more')
+        r1vis = s.js("() => [...document.querySelectorAll('#cupRounds .br-col[data-round=\"1\"] .br-vis')].map((x) => x.innerText).join('|')")
+        check("идёт тур 2 — у тура 1 в сетке остались «Походы тура», раскрываются без выбора тура (30.11)",
+              br["on"] == 2 and "Тест-Кубок-Тур1" in r1vis, r1vis)
+        s.page.click('#cupRounds [data-round="1"] .br-title')
         check("история: в туре 1 у каждого — куда пошёл; принятие можно отменить",
               s.js("() => document.querySelectorAll('#cupRounds .br-col.on .br-fate').length") == 18
               and s.js("() => document.querySelectorAll('#cupRounds .br-col.on .br-fate[data-to=\"losers\"]').length") == 9
@@ -1950,6 +1963,7 @@ with sync_playwright() as pw:
         s.page.wait_for_timeout(1500)   # пересчёт после принятия
         s.clean("Итоги тура у Комиссии"); s.close()
         sql("delete from cup_transitions"); sql("delete from cup_teams")
+        sql(f"delete from visits where id = {r1v}"); sql(f"delete from baths where id = {r1b}")
         sql(f"update cup_rounds r set starts_at = x.starts_at, ends_at = x.ends_at from json_populate_recordset(null::cup_rounds, '{rounds0}') x where x.n = r.n")
         req("POST", "/functions/v1/recompute", {})
 
