@@ -103,8 +103,27 @@ s, _ = req("POST", "/rest/v1/visit_players", [{"visit_id": vid, "player_id": me}
 check("и компанию", s == 201)
 sql(f"insert into visit_players (visit_id, player_id) values ({vid}, '{leha}')")
 check("сам засчитать не может", req("PATCH", f"/rest/v1/visits?id=eq.{vid}", {"status": "ok"}, token=shurik, headers={"Prefer": "return=representation"})[1] == [])
-check("Комиссия засчитывает", req("PATCH", f"/rest/v1/visits?id=eq.{vid}", {"status": "ok", "moderated_by": vit}, token=vitek,
-                                   headers={"Prefer": "return=representation"})[1][0]["status"] == "ok")
+check("Комиссия засчитывает — даже свой поход, когда в бане вся Комиссия (комплаенс, 30.11)",
+      req("PATCH", f"/rest/v1/visits?id=eq.{vid}", {"status": "ok", "moderated_by": vit}, token=vitek,
+          headers={"Prefer": "return=representation"})[1][0]["status"] == "ok")
+# комплаенс (30.11): член Комиссии не засчитывает поход, в котором был, если кого-то из Комиссии там не было
+cv = sql(f"insert into visits (bath_id, entered_at, duration_min, created_by) values (5, now() - interval '1 hour', 60, '{me}') returning id").splitlines()[0]
+sql(f"insert into visit_players (visit_id, player_id) values ({cv}, '{me}'), ({cv}, '{vit}')")
+s, r = req("PATCH", f"/rest/v1/visits?id=eq.{cv}", {"status": "ok", "moderated_by": vit}, token=vitek, headers={"Prefer": "return=representation"})
+check("комплаенс: Витёк не засчитывает поход, где был он, а Лехи не было — «Хуй там, комплаенс, епта»",
+      s >= 400 and "комплаенс" in json.dumps(r, ensure_ascii=False) and sql(f"select status from visits where id = {cv}") == "pending", (s, r))
+check("…база знает, кому можно: Витьку нельзя, Лехе (его в бане не было) можно",
+      sql(f"select self_approve_blocked({cv}, '{vit}')") == "t" and sql(f"select self_approve_blocked({cv}, '{leha}')") == "f")
+check("…отклонить свой поход можно — запрет только на «засчитать»",
+      req("PATCH", f"/rest/v1/visits?id=eq.{cv}", {"status": "rejected", "moderated_by": vit}, token=vitek, headers={"Prefer": "return=representation"})[1][0]["status"] == "rejected")
+check("…и после отказа засчитать свой нельзя (rejected → ok)",
+      req("PATCH", f"/rest/v1/visits?id=eq.{cv}", {"status": "ok", "moderated_by": vit}, token=vitek)[0] >= 400 and sql(f"select status from visits where id = {cv}") == "rejected")
+s, _ = req("POST", "/rest/v1/rpc/compliance_ping", {"p_visit": int(cv)}, token=vitek)
+check("попытка с сайта записана для лички от бота", s == 204 and sql(f"select count(*) from compliance_blocks where visit_id = {cv} and player_id = '{vit}'") == "1", s)
+req("POST", "/rest/v1/rpc/compliance_ping", {"p_visit": int(cv)}, token=shurik)
+check("…не Комиссии записывать нечего", sql(f"select count(*) from compliance_blocks where visit_id = {cv}") == "1")
+check("журнал попыток снаружи не читается", req("GET", "/rest/v1/compliance_blocks?select=id", token=vitek)[0] in (401, 403))
+sql(f"delete from visits where id = {cv}")
 check("пересчёт проходит", req("POST", "/functions/v1/recompute", {})[1]["ok"])
 with ThreadPoolExecutor(4) as ex:
     runs = list(ex.map(lambda _: req("POST", "/functions/v1/recompute", {}), range(4)))

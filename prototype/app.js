@@ -2925,6 +2925,12 @@
     if (ph) return pickPhotos(visits.find((x) => x.id === +ph));
     if (ok || no) {
       const v = visits.find((x) => x.id === +(ok || no));
+      // комплаенс (30.11): свой поход засчитывает другой член Комиссии, если только в бане не вся Комиссия. Бот пишет нарушителю в личку
+      const mates = [v.player, ...v.companions];
+      if (ok && mates.includes(myNick) && [...commission].some((n) => !mates.includes(n))) {
+        D.compliancePing(v.id).catch(() => {});
+        return toast("Хуй там, комплаенс, епта");
+      }
       // причину отказа увидит автор — и в ленте, и в чате; «Отмена» — не отклонять
       const reason = no ? prompt("Причина отказа — её увидит автор (можно оставить пустой)", "") : null;
       if (no && reason === null) return;
