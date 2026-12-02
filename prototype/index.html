@@ -213,7 +213,7 @@
             <button type="button" data-v="2024" aria-pressed="false">2024</button>
             <button type="button" data-v="2023" aria-pressed="false">2023</button>
           </div>
-          <select id="fSeason" class="sel" aria-label="Сезон">
+          <select id="fSeason" class="sel" autocomplete="off" aria-label="Сезон">
             <option value="all">Все бани</option>
             <option value="2026">Были в 2026</option>
             <option value="2025">Были в 2025</option>
@@ -224,19 +224,19 @@
         </div>
         <div class="selrow">
           <div class="fgrp"><span class="filt-lab">Страна</span>
-            <select id="fCountry" class="sel" aria-label="Страна"><option value="">Все страны</option></select>
+            <select id="fCountry" class="sel" autocomplete="off" aria-label="Страна"><option value="">Все страны</option></select>
           </div>
           <div class="fgrp"><span class="filt-lab">Чьи бани</span>
             <div class="who-pick">
               <button type="button" class="me-pick who-all" id="fWhoAll" aria-pressed="true">Все</button>
               <button type="button" class="me-pick" id="fMe" hidden aria-pressed="false" title="Мои бани">Я</button>
-              <select id="fPlayer" class="sel" aria-label="Участник"><option value="">Все участники</option></select>
+              <select id="fPlayer" class="sel" autocomplete="off" aria-label="Участник"><option value="">Все участники</option></select>
             </div>
           </div>
         </div>
         <!-- Комиссии: пройтись по баням без точки и с примерной точкой (по городу, региону, стране) и поправить их -->
         <div class="fgrp fgrp-prec" id="fPrecGrp" hidden><span class="filt-lab">Точка · Комиссии</span>
-          <select id="fPrec" class="sel" aria-label="Точка бани — для Комиссии">
+          <select id="fPrec" class="sel" autocomplete="off" aria-label="Точка бани — для Комиссии">
             <option value="">Все точки</option>
             <option value="rough">Точка примерная</option>
             <option value="auto">Среднеточная — нашёл геокодер</option>
