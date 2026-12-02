@@ -1695,7 +1695,15 @@ with sync_playwright() as pw:
         sql("delete from storage.objects where bucket_id = 'avatars' and name like 'own/%'")
         s.page.click("#myMap"); s.page.wait_for_timeout(500)
         check("…«Мои бани на карте» — карта с моими банями", s.js("() => !document.getElementById('view-map').hidden && document.getElementById('fPlayer').value === 'Шурик' && document.getElementById('loginModal').hidden"))
-        s.js("() => { const f = document.getElementById('fPlayer'); f.value = ''; f.dispatchEvent(new Event('change')); }"); s.page.wait_for_timeout(300)
+        check("…там сезон 2026 — мои бани этого сезона", s.js("() => document.getElementById('fSeason').value") == "2026")
+        # 02.12 (Фил не нашёл Кунцевские): сняли участника — снимается и сезон, который поставил переход; лига видит все бани
+        s.page.click("#filtBtn"); s.page.click("#fWhoAll"); s.page.click("#filtShow"); s.page.wait_for_timeout(300)
+        check("…«Все» участники — снова «Все бани», а не «Были в 2026»",
+              s.js("() => document.getElementById('fSeason').value === 'all' && document.getElementById('fPlayer').value === ''"))
+        # сезон, выбранный руками, «Я» туда-обратно не сбрасывает
+        s.page.click("#filtBtn"); s.page.click('#fSeasonSeg [data-v="2026"]'); s.page.click("#fMe"); s.page.click("#fMe"); s.page.click("#filtShow"); s.page.wait_for_timeout(300)
+        check("…свой выбор «2026» после «Я» туда-обратно остаётся", s.js("() => document.getElementById('fSeason').value") == "2026")
+        s.js("() => { const f = document.getElementById('fSeason'); f.value = 'all'; f.dispatchEvent(new Event('change')); }"); s.page.wait_for_timeout(300)
         # своя строка в таблице подсвечена (04.11, вместо карточки «Ты 4-й»)
         s.view("table"); s.page.wait_for_timeout(500)
         check("таблица на телефоне: своя строка подсвечена", s.js("() => document.querySelector('#standings tr.me')?.dataset.player === 'Шурик'"))

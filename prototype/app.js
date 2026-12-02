@@ -428,10 +428,15 @@
     render("soft");   // 04.11: карта отлетала на весь мир — теперь остаётся, где была, если в кадре такие бани есть
   });
   // разрезы по годам с главного экрана убрали (02.11, Леха: фильтры перегружены) — сезон теперь в «Фильтрах» рядом со страной
-  $("#fSeason").addEventListener("change", () => render(true));
+  // 02.12: «Бани участника на карте» ставят сезон 2026 вместе с участником; сняли участника («Все», «Я» ещё раз) —
+  // снимаем и этот сезон, иначе лига дальше видит только «Были в 2026» и думает, что бани пропали (Кунцевские у Фила).
+  // Сезон, выбранный руками, не трогаем
+  let seasonByPlayer = false;
+  function playerCleared() { if (!$("#fPlayer").value && seasonByPlayer) $("#fSeason").value = "all"; if (!$("#fPlayer").value) seasonByPlayer = false; }
+  $("#fSeason").addEventListener("change", () => { seasonByPlayer = false; render(true); });
   // в шторке на телефоне сезон — тремя кнопками, «Все» — все участники; меняют те же списки
-  $("#fSeasonSeg").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; $("#fSeason").value = b.dataset.v; render(true); });
-  $("#fWhoAll").addEventListener("click", () => { $("#fPlayer").value = ""; render(true); });
+  $("#fSeasonSeg").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; $("#fSeason").value = b.dataset.v; seasonByPlayer = false; render(true); });
+  $("#fWhoAll").addEventListener("click", () => { $("#fPlayer").value = ""; playerCleared(); render(true); });
   // телефон: поиск и типы — поверх карты, остальные фильтры — шторкой по кнопке в поиске; компьютер — всё в панели
   const fBox = $(".filters"), sBox = $(".searchbox", fBox), tBox = $("#fType"), mBox = $("#filtMore");
   function placeFilters() {
@@ -443,23 +448,23 @@
   phone.addEventListener("change", placeFilters);
   $("#filtBtn").addEventListener("click", (e) => { e.preventDefault(); $("#filtModal").hidden = false; });
   $("#filtReset").addEventListener("click", () => {
-    $("#fSeason").value = "all"; $("#fCountry").value = ""; $("#fPlayer").value = ""; $("#fPrec").value = ""; render(true);
+    $("#fSeason").value = "all"; $("#fCountry").value = ""; $("#fPlayer").value = ""; $("#fPrec").value = ""; seasonByPlayer = false; render(true);
   });
   $("#q").addEventListener("input", () => render());
   $("#fCountry").addEventListener("change", () => render(true));
-  $("#fPlayer").addEventListener("change", () => render(true));
+  $("#fPlayer").addEventListener("change", () => { playerCleared(); render(true); });
   // Комиссии (18.10): бани без точки и с примерной — пройтись и поправить. Сразу «Все бани»: проверяем бани всех лет,
   // а не только те, где были в 2026; поправил точку в карточке — баня уходит из списка. Карту не отдаляем: таких бань сотни
   // по всему миру — удобнее остаться в своём городе и идти по списку
   $("#fPrecGrp").hidden = !(canModerate && D.live);
   $("#fPrec").addEventListener("change", () => {
-    if ($("#fPrec").value) $("#fSeason").value = "all";
+    if ($("#fPrec").value) { $("#fSeason").value = "all"; seasonByPlayer = false; }
     render();
   });
   // «Я» — выбрать себя одним нажатием (повторное — снова вся лига)
   const myNick = D.live ? me?.nick : null;
   $("#fMe").hidden = !myNick;
-  $("#fMe").addEventListener("click", () => { $("#fPlayer").value = $("#fPlayer").value === myNick ? "" : myNick; render(true); });
+  $("#fMe").addEventListener("click", () => { $("#fPlayer").value = $("#fPlayer").value === myNick ? "" : myNick; playerCleared(); render(true); });
   // сортировка (03.11): по походам, по рейтингу лиги или рядом — меню у «по походам ▾». «Рядом» — по расстоянию:
   // геопозицию спрашиваем только по нажатию, никуда её не отправляем
   let here = null, hereMarker = null, sortBy = "visits";
@@ -2233,7 +2238,7 @@
     show("map"); closeBath();
     $("#q").value = ""; $("#fCountry").value = ""; $("#fPrec").value = "";
     $$("#fType button[data-t]").forEach((x) => x.setAttribute("aria-pressed", "false"));
-    $("#fPlayer").value = name; $("#fSeason").value = String(year);
+    $("#fPlayer").value = name; $("#fSeason").value = String(year); seasonByPlayer = true;
     uu = false; $("#fRadar").setAttribute("aria-pressed", "false");
     if (phone.matches) setSheet("half");   // 05.11: шторка оставалась свёрнутой — список бань не видно
     render(true);
