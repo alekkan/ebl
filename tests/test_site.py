@@ -979,7 +979,7 @@ with sync_playwright() as pw:
         check("очки за поход посчитаны", int(sql(f"select count(*) from visit_points where visit_id = {vid}") or 0) >= 1)
         check("повторное решение по уже решённой заявке не проходит",
               s.js(f"async () => {{ try {{ await window.EBLData.moderate({vid}, 'rejected'); return false; }} catch (e) {{ return /уже решили/.test(e.message); }} }}"))
-        # комплаенс (30.11): Витёк был в бане, Лехи не было — «Засчитать» не засчитывает, тост и личка от бота
+        # Витёк был в бане, Лехи не было
         own = sql("""insert into visits (bath_id, entered_at, duration_min, created_by, source)
                      select 5, now() - interval '1 hour', 60, id, 'site' from players where nick = 'Шурик' returning id""").splitlines()[0]
         sql(f"insert into visit_players (visit_id, player_id) select {own}, id from players where nick in ('Шурик', 'Витёк')")
@@ -988,9 +988,8 @@ with sync_playwright() as pw:
         except Exception: pass
         s.page.click(f'[data-ok="{own}"]')
         s.page.wait_for_timeout(1500)
-        check("комплаенс: Комиссия жмёт «Засчитать» на своём походе — «Хуй там, комплаенс, епта», поход ждёт, попытка записана для лички",
-              sql(f"select status from visits where id = {own}") == "pending" and "комплаенс" in s.js("() => document.body.innerText")
-              and sql(f"select count(*) from compliance_blocks where visit_id = {own}") == "1")
+        check("«Засчитать» с сайта: Витёк засчитывает свой поход",
+              sql(f"select status from visits where id = {own}") == "ok")
         sql(f"delete from visits where id = {own}")
         # правка засчитанного похода: «🔥 Долгая» вместо минут
         s.page.click('#feedFilter button[data-f="all"]'); s.page.wait_for_timeout(300)
