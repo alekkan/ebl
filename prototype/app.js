@@ -2990,8 +2990,6 @@
     if (!played.some((r) => r.n === cupRound)) cupRound = (live || (now < Date.parse(played[0].starts_at) ? played[0] : played[played.length - 1])).n;
     const round = played.find((r) => r.n === cupRound);
     const history = cup.history || [], hist = history.find((h) => h.round === cupRound);
-    // куда участник пошёл после тура — из принятых Комиссией итогов
-    const fateOf = (n) => Object.fromEntries((history.find((h) => h.round === n)?.results || []).flatMap((t) => t.players.map((p) => [p.nick, p.to])));
     const day = (iso, shift = 0) => new Date(Date.parse(iso) - shift).toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "Europe/Moscow" });
     const left = (ms) => { const d = Math.floor(ms / 864e5), h = Math.floor((ms % 864e5) / 36e5), m = Math.floor((ms % 36e5) / 6e4); return d ? `${d} д ${h} ч` : h ? `${h} ч ${m} мин` : `${m} мин`; };
     $("#cupTitle").innerHTML = `Тур ${round.n} <small class="cup-dates">· ${day(round.starts_at)} – ${day(round.ends_at, 1)}</small>`;
@@ -3019,14 +3017,21 @@
     // пошёл после тура (дальше идут люди, а не команды). Походы тура (24.11) — прямо в сетке: в каждом туре (30.11) команда
     // раскрывается, и под каждым ником — его походы; карточек под сеткой больше нет
     $("#cupRounds").innerHTML = `<div class="bracket">${cup.rounds.map((r) => {
-      const rp = ptsOf(r.n), list = teamsOf(r.n, rp), rf = fateOf(r.n), done = history.some((h) => h.round === r.n), on = r.n === cupRound;
+      const rp = ptsOf(r.n), list = teamsOf(r.n, rp), result = history.find((h) => h.round === r.n), on = r.n === cupRound;
+      const results = result?.results || [];
+      const rf = Object.fromEntries(results.flatMap((t) => t.players.map((p) => [p.nick, p.to])));
       const isLive = now >= Date.parse(r.starts_at) && now < Date.parse(r.ends_at);
       const rest = r.n === 4 && history.find((h) => h.round === 3)?.rest;
       const team = (t, i) => {
         const detail = member && D.live ? cupVisits[r.n] : null, vis = detail ? detail.filter((v) => t.players.includes(v.nick)) : [], key = `${r.n}:${t.num}`, open = vis.length && cupOpen.has(key);
-        return `<div class="br-match br-t${done && !i ? " win" : ""}${t.players.includes(myNick) ? " mine" : ""}" data-team="${t.num}">
+        // При равных очках берём место в чемпионате, а после принятия тура — порядок из его итогов.
+        const accepted = results.find((x) => x.num === t.num && x.path === t.path)?.players || [];
+        const acceptedOrder = new Map(accepted.map((p, index) => [p.nick, index]));
+        const orderOf = (nick) => acceptedOrder.get(nick) ?? (accepted.length + placeOf(nick));
+        const ordered = [...t.players].sort((a, b) => (rp[b]?.total || 0) - (rp[a]?.total || 0) || orderOf(a) - orderOf(b));
+        return `<div class="br-match br-t${result && !i ? " win" : ""}${t.players.includes(myNick) ? " mine" : ""}" data-team="${t.num}">
         <div class="br-thead"><span>${i + 1} · Команда ${t.num}</span><b>${t.total}</b></div>
-        ${[...t.players].sort((a, b) => (rp[b]?.total || 0) - (rp[a]?.total || 0) || a.localeCompare(b)).map((n) => `<div class="br-m"><span><button type="button" class="br-nick" data-player="${esc(n)}">${ava(n, "sm")}${esc(n)}</button>`
+        ${ordered.map((n) => `<div class="br-m"><span><button type="button" class="br-nick" data-player="${esc(n)}">${ava(n, "sm")}${esc(n)}</button>`
           + `${rp[n]?.baths ? `<em class="br-b">${rp[n].baths} ${plural(rp[n].baths, "баня", "бани", "бань")}</em>` : ""}</span>`
           + `${rf[n] ? `<i class="br-fate" data-to="${rf[n]}" title="${CUP_TO[rf[n]]}">${CUP_MARK[rf[n]]}</i>` : ""}<small>${rp[n]?.total || 0}</small></div>`
           + (open && vis.some((v) => v.nick === n) ? `<div class="br-vis">${vis.filter((v) => v.nick === n).map(visitRow).join("")}</div>` : "")).join("")}
