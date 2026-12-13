@@ -1821,8 +1821,19 @@ with sync_playwright() as pw:
         for n in ("Шурик", "Витёк"): sql(f"insert into visit_players (visit_id, player_id) select {cupv}, id from players where nick = '{n}'")
         sql(f"update visits set status = 'ok' where id = {cupv}")
         req("POST", "/functions/v1/recompute", {})
+        def championship_leader(nick):
+            def boot(route):
+                if route.request.method != "GET":
+                    return route.continue_()
+                response = route.fetch()
+                data = response.json()
+                standings = data["standings"]
+                leader = next(row for row in standings if row["nick"] == nick)
+                leader["total"] = max(float(row["total"]) for row in standings) + 1
+                route.fulfill(response=response, json=data)
+            return "**/rest/v1/rpc/boot_public*", boot
         cup_top = "() => { const t = document.querySelector('#cupRounds .br-col.on .br-t'); return t ? t.dataset.team + ':' + t.querySelector('.br-thead b').innerText : ''; }"
-        s = Site(browser, url, name="cup-guest")
+        s = Site(browser, url, name="cup-guest", route=championship_leader("Шурик"))
         s.view("table")
         check("идёт кубок — «Таблица» открывается сразу на нём; «Кубок» — третья закладка",
               s.js("() => !document.getElementById('view-cup').hidden && document.getElementById('tSeason').hidden")
@@ -1832,6 +1843,8 @@ with sync_playwright() as pw:
         s.view("cup")
         check("гость: вкладка «Кубок» — две команды тура, первая — у кого больше очков (без долгой: 5 + 5)",
               s.js("() => document.querySelectorAll('#cupRounds .br-col.on .br-t').length") == 2 and s.js(cup_top) == "91:10", s.js(cup_top))
+        order = s.page.locator('#cupRounds [data-round="1"] [data-team="91"] .br-nick').evaluate_all("(nodes) => nodes.map(n => n.dataset.player)")
+        check("при равных очках выше тот, кто выше в чемпионате", order[:2] == ["Шурик", "Витёк"], order)
         check("гость: тур и срок в заголовке, походы тура ему не показаны",
               "Тур 1" in s.js("() => document.getElementById('cupTitle').innerText") and not s.js("() => !!document.querySelector('#cupRounds .br-more, #cupRounds .br-vis')"))
         # 24.11: ник в сетке открывает профиль участника (раньше нажатие только выбирало тур)
@@ -1957,6 +1970,14 @@ with sync_playwright() as pw:
         check("приняла — на сайте тур 2: три команды пути чемпионов и три пути ебланов",
               "Тур 2" in s.js(cup_title) and s.js("() => document.querySelectorAll('#cupRounds .br-col.on .br-t').length") == 6
               and s.js("() => document.querySelectorAll('#cupRounds .br-col.on .br-path').length") == 2, s.js(cup_title))
+        first_round = json.loads(sql("select cup_state()->'history'->0"))
+        team = next(t for t in first_round["results"] if t["num"] == 1)
+        accepted_order = [p["nick"] for p in team["players"]]
+        history_site = Site(browser, url, name="cup-history-order", route=championship_leader(accepted_order[-1]))
+        history_site.view("cup")
+        order = history_site.page.locator('#cupRounds [data-round="1"] [data-team="1"] .br-nick').evaluate_all("(nodes) => nodes.map(n => n.dataset.player)")
+        check("при равных очках сыгранного тура сохраняется порядок из принятых итогов", order == accepted_order, (order, accepted_order))
+        history_site.close()
         br = s.js("""() => { const c = [...document.querySelectorAll('#cupRounds .br-col')], r = c.map((x) => x.getBoundingClientRect());
           return { cols: c.length, row: r.every((x, i) => !i || x.left > r[i - 1].left), teams: c.map((x) => x.querySelectorAll('.br-t').length), on: c.findIndex((x) => x.classList.contains('on')) + 1,
             fate: c[0].querySelectorAll('.br-fate').length, down: c[0].querySelectorAll('.br-fate[data-to="losers"]').length, win: c[0].querySelectorAll('.br-t.win').length,
