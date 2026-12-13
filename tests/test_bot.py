@@ -1506,15 +1506,14 @@ check("Комиссия подтвердила долгую — в карточ�
       and any(c == league and after_v in t and "Долгая подтверждена Комиссией" in t and "кто-то из похода" not in t for c, t in edits)
       and any(c == ME and after_v in t and "Долгая подтверждена Комиссией" in t and "на её копию в чате лиги" not in t for c, t in edits), (before_v, after_v, edits[-2:]))
 sql(f"delete from visits where id = {vid}")
-# 24.11: Комиссии — кнопка «Подтвердить долгую» прямо под уведомлением о походе (раньше — только на сайте)
 was_comm = sql("select is_commission from players where nick = 'Леха'")
 sql("update players set is_commission = true where nick = 'Леха'")
 seen = len(TELEGRAM.calls)
 vid, draft, mine_txt, copy_txt = dm_visit("Василевские 3ч", 1350)
 notes = [p for m, p in TELEGRAM.calls[seen:] if m == "sendMessage" and "🔔 Поход от" in (p.get("text") or "")]
 note_mid = int(sql(f"select message_id from bot_notifications where visit_id = {vid} and chat_id = {ME}") or 0)
-check("кубок, долгая: в уведомлении Комиссии — «Засчитать», «Отклонить» и «Подтвердить долгую»",
-      bool(notes) and all(f"{k}:{vid}" in str(notes[0]) for k in ("ok", "no", "lk")) and "Подтвердить долгую" in str(notes[0]), notes[:1])
+check("кубок, долгая: уведомление Комиссии содержит только кнопки решения по походу",
+      bool(notes) and all(f"{k}:{vid}" in str(notes[0]) for k in ("ok", "no")) and f"lk:{vid}" not in str(notes[0]), notes[:1])
 def note_edits(seen, want):   # уведомление правит и кнопка, и триггер базы — кто успеет первым; ждём правку с нужным текстом
     for _ in range(40):
         got = [p for m, p in TELEGRAM.calls[seen:] if m == "editMessageText" and "🔔 Поход от" in (p.get("text") or "") and want in (p.get("text") or "")]
@@ -1522,28 +1521,22 @@ def note_edits(seen, want):   # уведомление правит и кноп�
         time.sleep(0.5)
     return []
 seen = len(TELEGRAM.calls)
+press_dm(f"lk:{vid}", ME, note_mid)
+check("старая кнопка Комиссии не подтверждает долгую и убирается из уведомления",
+      sql(f"select long_ok from visits where id = {vid}") == "f"
+      and any(m == "answerCallbackQuery" and "ответ участника" in (p.get("text") or "") for m, p in TELEGRAM.calls[seen:])
+      and any(m == "editMessageText" and p.get("message_id") == note_mid
+              and f"ok:{vid}" in str(p) and f"lk:{vid}" not in str(p) for m, p in TELEGRAM.calls[seen:]),
+      TELEGRAM.calls[seen:])
+seen = len(TELEGRAM.calls)
 press_dm(f"ok:{vid}", ME, note_mid)
 check("Леха засчитывает свой поход в боте",
       sql(f"select status from visits where id = {vid}") == "ok"
       and sql(f"select p.nick from visits v join players p on p.id = v.moderated_by where v.id = {vid}") == "Леха")
 after_ok = note_edits(seen, "Засчитано")
-check("…поход засчитали — кнопка долгой остаётся, кнопок решения нет",
-      bool(after_ok) and f"lk:{vid}" in str(after_ok[-1]) and f"ok:{vid}" not in str(after_ok[-1]) and "Засчитано" in str(after_ok[-1]), after_ok[-1:])
-seen = len(TELEGRAM.calls)
-press_dm(f"lk:{vid}", NEWBIE, note_mid)
-check("…не Комиссия нажать не может", sql(f"select long_ok from visits where id = {vid}") == "f"
-      and any(m == "answerCallbackQuery" and "для Комиссии" in (p.get("text") or "") for m, p in TELEGRAM.calls[seen:]), TELEGRAM.calls[seen:])
-seen = len(TELEGRAM.calls)
-press_dm(f"lk:{vid}", ME, note_mid)
-after_lk = note_edits(seen, "Долгая подтверждена Комиссией")
-check("…Комиссия нажала — долгая подтверждена, в уведомлении «Долгая подтверждена Комиссией» и кнопки больше нет, решение на месте",
-      sql(f"select long_ok from visits where id = {vid}") == "t" and bool(after_lk) and "Долгая подтверждена Комиссией" in str(after_lk[-1])
-      and "lk:" not in str(after_lk[-1]) and "Засчитано" in str(after_lk[-1]), after_lk[-1:])
-check("…и в копии карточки в чате лиги — тоже «подтверждена»",
-      any(m == "editMessageText" and int(p.get("chat_id") or 0) == league and "Долгая подтверждена Комиссией" in (p.get("text") or "") for m, p in TELEGRAM.calls[seen:]))
-seen = len(TELEGRAM.calls)
-press_dm(f"lk:{vid}", ME, note_mid)
-check("…повторное нажатие — «уже подтверждена»", any(m == "answerCallbackQuery" and "уже подтверждена" in (p.get("text") or "") for m, p in TELEGRAM.calls[seen:]))
+check("после засчитывания кнопок в уведомлении нет, долгая всё ещё ждёт ответа",
+      bool(after_ok) and after_ok[-1]["reply_markup"]["inline_keyboard"] == []
+      and sql(f"select long_ok from visits where id = {vid}") == "f", after_ok[-1:])
 sql(f"delete from visits where id = {vid}")
 seen = len(TELEGRAM.calls)
 vid, draft, mine_txt, copy_txt = dm_visit("Василевские 2ч", 1360)
@@ -1588,7 +1581,7 @@ check("…ответ раньше 2,5 часов не подтверждает",
 sql(f"delete from visits where id = {vid}")
 vid = cup_visit(9, 180, 7741, 7742)
 answer_to(7750, 7741, "вышел")
-check("…и позже 8 часов — тоже (остаётся кнопка Комиссии)", long_ok(vid) == "f")
+check("…и позже 8 часов — тоже", long_ok(vid) == "f")
 sql(f"delete from visits where id = {vid}")
 vid = cup_visit(3, 60, 7761, 7762)
 answer_to(7770, 7762, "хорошо посидели", bot=True)

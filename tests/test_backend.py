@@ -657,7 +657,7 @@ check("…повторная оценка правит прежнюю, а не �
 sql(f"delete from baths where id = {rb2}")
 sql(f"delete from visits where bath_id = {rb}"); sql(f"delete from baths where id = {rb}")
 
-print("Кубок: очки тура отдельным зачётом, долгая — после подтверждения Комиссии")
+print("Кубок: очки тура отдельным зачётом, долгая — после ответа участника")
 # туры и срок подтверждения долгой — вокруг «сейчас», чтобы проверка не зависела от даты прогона
 ROUNDS = sql("select json_agg(r) from cup_rounds r")
 sql("update cup_rounds set starts_at = now() - interval '3 days', ends_at = now() - interval '1 day' where n = 1")
@@ -710,16 +710,23 @@ check("один из команды — компания есть, встреч�
 check("двое из разных команд — ни компании, ни встречи команды",
       all(keys(c[(cv5, n)]) == ["public", "ultra", "unique", "visit"] for n in ("Леха", "Арс")), [c.get((cv5, n)) for n in ("Леха", "Арс")])
 champ = lambda: {p["nick"]: [l[0] for l in p["lines"]] for p in req("GET", f"/rest/v1/visit_points?visit_id=eq.{cv1}&select=nick,lines", token=shurik)[1]}
-check("в чемпионате долгая тоже ждёт Комиссию, остальное — как было", all("long" not in l and "visit" in l for l in champ().values()) and len(champ()) == 2, champ())
+check("в чемпионате долгая тоже ждёт ответа участника", all("long" not in l and "visit" in l for l in champ().values()) and len(champ()) == 2, champ())
 row = f"/rest/v1/visits?id=eq.{cv1}"
 s1, r1 = req("PATCH", row, {"long_ok": True}, token=shurik, headers={"Prefer": "return=representation"})
 s2, r2 = req("PATCH", row, {"long_ok": True}, token=vitek, headers={"Prefer": "return=representation"})
-check("долгую подтверждает Комиссия, участник — нет", (s1 >= 400 or r1 == []) and s2 == 200 and r2 and r2[0]["long_ok"] is True, (s1, r1, s2, r2))
+check("через сайт долгую не подтверждают ни участник, ни Комиссия",
+      (s1 >= 400 or r1 == []) and s2 >= 400 and sql(f"select long_ok from visits where id = {cv1}") == "f", (s1, r1, s2, r2))
+s, r = req("POST", "/rest/v1/visits", {"bath_id": int(cb1), "entered_at": "2026-11-23T12:00:00+03",
+            "duration_min": 180, "created_by": vit, "long_ok": True}, token=vitek)
+check("через сайт нельзя сразу создать поход с подтверждённой долгой", s >= 400 and "подтверждает бот" in str(r), (s, r))
+sql(f"update visits set long_ok = true where id = {cv1}")
 req("POST", "/functions/v1/recompute", {})
 c = cpts()
 check("подтвердили — долгая и в кубке, и в чемпионате", "long" in keys(c[(cv1, "Шурик")]) and c[(cv1, "Витёк")]["total"] == 7
       and all("long" in l for l in champ().values()), (c[(cv1, "Шурик")], champ()))
-sql("delete from settings where key = 'long_confirm'"); sql(f"update visits set long_ok = false where id = {cv1}")
+s, r = req("PATCH", row, {"long_ok": False}, token=vitek, headers={"Prefer": "return=representation"})
+check("Комиссия может снять ошибочное подтверждение", s == 200 and r and r[0]["long_ok"] is False, (s, r))
+sql("delete from settings where key = 'long_confirm'")
 req("POST", "/functions/v1/recompute", {})
 check("срока нет (кубок кончился) — долгая снова без подтверждения", all("long" in l for l in champ().values()), champ())
 check("очки кубка по походам гостю закрыты", (req("GET", "/rest/v1/cup_points?select=nick")[1] or []) == [] or req("GET", "/rest/v1/cup_points?select=nick")[0] >= 400)
