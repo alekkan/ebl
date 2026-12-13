@@ -142,7 +142,7 @@
   let visits = data.visits;
   let weekPosts = data.weekPosts || [];   // итоги недель, вышедшие в чате, — записи в ленте
   let cup = data.cup?.teams?.length ? data.cup : null;   // кубок: туры, команды, очки (нет команд или витрина — вкладки нет)
-  let longGate = data.cup?.gate || null;                 // срок, когда долгую подтверждает Комиссия
+  let longGate = data.cup?.gate || null;                 // срок, когда долгую подтверждает ответ участника
   const reviews = data.reviews;
   const prices = data.prices;
   const beerPrices = data.beerPrices;
@@ -2518,7 +2518,7 @@
   const longGated = (t) => !!longGate && t >= Date.parse(longGate.from) && t < Date.parse(longGate.to);
   const longHeld = (v) => !v.longOk && longGated(v.postedAt);
   const hasLong = (v) => [v.dur, ...Object.values(v.durs || {})].some((m) => m > 150);
-  // b — баня (у новой нет id), skip — сам этот поход, если он уже в журнале, held — долгая ждёт Комиссию
+  // b — баня (у новой нет id), skip — сам этот поход, если он уже в журнале, held — долгая ждёт ответа участника
   function pointsFor(b, nick, dur, n, skip, held) {
     const bathIds = new Set(), regions = new Set(), countries = new Set();
     const add = (x) => { if (!x) return; bathIds.add(x.id); if (x.region) regions.add(placeKey(x)); if (x.country) countries.add(regionKey(x.country)); };
@@ -2531,7 +2531,7 @@
     else if (!b.n26 && !b.nHist) lines.push(["ультра?", 0]);
     if (b.region && b.country && !regions.has(placeKey(b))) lines.push(["новый регион", 1]);
     if (b.country && !countries.has(regionKey(b.country))) lines.push(["новая страна", 1]);
-    if (dur > 150) lines.push(held ? ["долгая — после Комиссии", 0] : ["долгая", 1]);
+    if (dur > 150) lines.push(held ? ["долгая — после ответа", 0] : ["долгая", 1]);
     if (n >= 9) lines.push(["компания ККК", 3]); else if (n >= 6) lines.push(["компания КК", 2]); else if (n >= 3) lines.push(["компания К", 1]);
     return { total: lines.reduce((a, l) => a + l[1], 0), lines };
   }
@@ -2809,10 +2809,10 @@
       return (bare.length ? `<div class="f-rates">${bare.map(rchip).join("")}</div>` : "")
         + said.map((r) => `<div class="f-rate"><div class="f-rates">${rchip(r)}</div><blockquote class="f-rv" title="Нажми — отзыв целиком"><span>${esc(r.text)}</span></blockquote></div>`).join("");
     };
-    // долгая на время кубка: всем — ждёт или подтверждена, Комиссии — кнопка (одна отметка на поход, и кубку, и чемпионату)
+    // Одна отметка на поход для кубка и чемпионата, ошибочную Комиссия может снять.
     const longLine = (v, tag) => {
       if (!hasLong(v) || !longGated(v.postedAt)) return "";
-      const btn = sec && D.live ? ` <button type="button" class="cup-longbtn" data-long="${v.id}">${v.longOk ? "Снять подтверждение" : "Подтвердить долгую"}</button>` : "";
+      const btn = sec && D.live && v.longOk ? ` <button type="button" class="cup-longbtn" data-long-clear="${v.id}">Снять подтверждение</button>` : "";
       return `<${tag} class="cup-long">${v.longOk ? `<span class="cup-longok">🔥 долгая подтверждена</span>` : `<span class="cup-wait">🔥 долгая ждёт подтверждения — ответ на сообщение о походе через 2,5 часа</span>`}${btn}</${tag}>`;
     };
     // за что очки (29.11): только бонусы — поход и общественная есть почти у каждой бани, их не пишем
@@ -2917,12 +2917,12 @@
       return D.deleteComment(cid).then(() => { v.comments = v.comments.filter((c) => c.id !== cid); renderFeed(); })
         .catch((err) => { cd.disabled = false; toast("Не получилось: " + err.message); });
     }
-    const lg = e.target.closest("[data-long]");
+    const lg = e.target.closest("[data-long-clear]");
     if (lg) {
-      const v = visits.find((x) => x.id === +lg.dataset.long);
+      const v = visits.find((x) => x.id === +lg.dataset.longClear);
       lg.disabled = true;
-      return D.confirmLong(v.id, !v.longOk).then(() => {
-        v.longOk = !v.longOk; renderFeed(); toast(v.longOk ? "Долгая подтверждена — таблица пересчитывается" : "Подтверждение снято");
+      return D.clearLongConfirmation(v.id).then(() => {
+        v.longOk = false; renderFeed(); toast("Подтверждение снято");
         if (v.status === "ok") recomputeSoon();
       }).catch((err) => { lg.disabled = false; toast("Не получилось: " + err.message); });
     }

@@ -1725,7 +1725,7 @@ path.rd-link { stroke: var(--t-spa); fill: none; opacity: .8; }
 .cup-acts .cup-longbtn { margin-top: 0; }
 .cup-main { background: var(--oak); color: var(--oak-ink); border-color: var(--oak); }
 .cup-note { margin: 16px 2px 32px; font-size: 13px; color: var(--ink-3); }
-/* долгая на время кубка — после подтверждения Комиссии */
+/* долгая на время кубка — после ответа участника */
 /* итоги недели в ленте (23.11) */
 .f-week-ic { flex: none; width: 30px; height: 30px; display: grid; place-items: center; font-size: 20px; }
 .f-week-top { display: grid; gap: 2px; }

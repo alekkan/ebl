@@ -1807,7 +1807,7 @@ with sync_playwright() as pw:
         sql(f"delete from legacy_visits where bath_id = {vb}"); sql(f"delete from radar_places where key like 'view-test:%'"); sql(f"delete from baths where id in ({vb}, {nb})")
         sql("delete from radar_places where key like 'view-test:%'"); sql("delete from radar_view_keys where key = 'view-test-key'")
 
-        print("Кубок: вкладка с командами тура, Комиссия подтверждает долгую")
+        print("Кубок: вкладка с командами тура, долгая после ответа участника")
         rounds0 = sql("select json_agg(r) from cup_rounds r")
         sql("update cup_rounds set starts_at = now() - interval '1 day', ends_at = now() + interval '2 days' where n = 1")
         sql("""insert into settings (key, value) select 'long_confirm', json_build_object('from', now() - interval '10 days', 'to', now() + interval '10 days')::jsonb
@@ -1853,21 +1853,25 @@ with sync_playwright() as pw:
         sql(f"update visits set status = 'ok' where id = {cuptv}")
         s = Site(browser, url, sess=vitek, name="cup-commission")
         s.view("feed")
-        try: s.page.wait_for_selector(f'[data-long="{cupv}"]', timeout=8000)
-        except Exception: pass
-        check("лента: долгая ждёт подтверждения Комиссии", s.js(f"() => (document.querySelector('[data-long=\"{cupv}\"]')?.closest('.frow')?.innerText || '').includes('ждёт подтверждения')"))
-        s.page.click(f'[data-long="{cupv}"]')
-        for _ in range(60):
-            if sql(f"select coalesce(sum(total), 0) from cup_points where visit_id = {cupv}") == "12": break
-            s.page.wait_for_timeout(500)
-        check("Комиссия подтвердила долгую: отметка на походе, очки кубка пересчитаны (6 + 6)",
+        cup_row = s.page.locator(f'.frow:has([data-edit="{cupv}"])')
+        cup_row.wait_for(timeout=8000)
+        check("лента: Комиссия видит просьбу ответить через 2,5 часа и не может подтвердить долгую",
+              "ответ на сообщение о походе через 2,5 часа" in cup_row.inner_text() and cup_row.locator(".cup-long button").count() == 0)
+        # Ответ участника проверяет тест бота. У этого похода нет карточки бота, поэтому пересчёт зовём явно.
+        sql(f"update visits set long_ok = true where id = {cupv}")
+        req("POST", "/functions/v1/recompute", {})
+        check("Долгая подтверждена: очки кубка пересчитаны (6 + 6)",
               sql(f"select long_ok from visits where id = {cupv}") == "t" and sql(f"select coalesce(sum(total), 0) from cup_points where visit_id = {cupv}") == "12")
-        s.page.wait_for_timeout(1500)   # сайт перечитывает данные после пересчёта
-        cup_feed = lambda v: s.js(f"() => document.querySelector('[data-long=\"{v}\"]')?.closest('.frow')?.querySelector('.f-cup')?.innerText || ''")
+        s.page.reload(); s.view("feed")
+        try: s.page.wait_for_selector(f'[data-long-clear="{cupv}"]', timeout=8000)
+        except Exception: pass
+        check("Комиссия видит подтверждение и может снять его",
+              "долгая подтверждена" in cup_row.inner_text() and cup_row.locator(f'[data-long-clear="{cupv}"]').is_visible())
+        cup_feed = lambda v: s.js(f"() => document.querySelector('[data-edit=\"{v}\"]')?.closest('.frow')?.querySelector('.f-cup')?.innerText || ''")
         try: s.page.wait_for_selector("#feed .f-cup", timeout=8000)
         except Exception: pass
         check("лента: у похода участников кубка — строка «Кубок» с очками каждого", "Кубок" in cup_feed(cupv) and "Шурик +6" in cup_feed(cupv) and "Витёк +6" in cup_feed(cupv), cup_feed(cupv))
-        champ_feed = lambda v: s.js(f"() => document.querySelector('[data-long=\"{v}\"]')?.closest('.frow')?.querySelector('.f-split:not(.f-cup)')?.innerText || ''")
+        champ_feed = lambda v: s.js(f"() => document.querySelector('[data-edit=\"{v}\"]')?.closest('.frow')?.querySelector('.f-split:not(.f-cup)')?.innerText || ''")
         check("лента: у ника в скобках за что очки — только бонусы, без «поход» и «общественная» (29.11)",
               "Шурик +6 (" in cup_feed(cupv) and "встреча команды" in cup_feed(cupv) and "долгая" in cup_feed(cupv)
               and "общественная" not in cup_feed(cupv) and "поход" not in cup_feed(cupv).split("(", 1)[1]

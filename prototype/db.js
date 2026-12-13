@@ -147,7 +147,7 @@ window.EBLData = (() => {
         why: Object.fromEntries(Object.entries(ptsBy[v.id] || {}).map(([nick, x]) => [nick, x.lines || []])),
         // своя длительность участника, если не как у похода (18.10): { ник: минуты }
         durs: Object.fromEntries(vp.filter((x) => x.duration_min != null && x.nick).map((x) => [x.nick, x.duration_min])),
-        postedAt: Date.parse(v.posted_at), longOk: !!v.long_ok,   // на время кубка долгую подтверждает Комиссия
+        postedAt: Date.parse(v.posted_at), longOk: !!v.long_ok,
         // очки кубка за этот поход — у участников кубка (24.11): { ник: очки }, ноль — поход не в зачёте кубка
         cupPts: Object.fromEntries((v.cup_points ?? []).map((c) => [c.nick, +c.total])),
         cupWhy: Object.fromEntries((v.cup_points ?? []).map((c) => [c.nick, c.lines || []])),
@@ -439,10 +439,9 @@ window.EBLData = (() => {
       return { id: c.id, nick: cache.me.nick, text, at: c.created_at };
     },
     async deleteComment(id) { check(await sb.from("visit_comments").delete().eq("id", id)); },
-    // Комиссия подтверждает долгую (на время кубка; обычно это делает бот — по ответу участника на сообщение о походе); одна отметка на поход
-    async confirmLong(visitId, ok) {
+    async clearLongConfirmation(visitId) {
       if (!live) return;
-      check(await sb.from("visits").update({ long_ok: ok }).eq("id", visitId));
+      check(await sb.from("visits").update({ long_ok: false }).eq("id", visitId));
     },
     // итоги прошлого сезона (24.11): общий зачёт, сетка кубка, положение — по запросу, когда сезон выбрали в «Таблице» или «Правилах»
     async seasonArchive(season) {
