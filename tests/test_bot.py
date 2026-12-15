@@ -1267,9 +1267,9 @@ check("гость в bot_actions не пишет", req("POST", "/rest/v1/bot_act
 
 seen = len(TELEGRAM.calls)
 rid = sql(f"""insert into bot_actions (kind, chat_id, payload)
-              select 'reply_next_visit', {CHAT}, jsonb_build_object('player_id', id, 'text', 'Разовая пасхалка')
+              select 'reply_to_visit', {CHAT}, jsonb_build_object('player_id', id, 'text', 'Проверка ответа')
               from players where nick = 'Леха' returning id""").splitlines()[0]
-replies = lambda: [p for m, p in TELEGRAM.calls[seen:] if m == "sendMessage" and p.get("text") == "Разовая пасхалка"]
+replies = lambda: [p for m, p in TELEGRAM.calls[seen:] if m == "sendMessage" and p.get("text") == "Проверка ответа"]
 req("POST", "/functions/v1/tg-bot?actions=1", {})
 
 def submit_reply_visit(mid, who=ME, chat=CHAT, chat_type="supergroup"):
@@ -1282,7 +1282,7 @@ def submit_reply_visit(mid, who=ME, chat=CHAT, chat_type="supergroup"):
 
 other_visits = [submit_reply_visit(1780, who=901), submit_reply_visit(1781, chat=ME, chat_type="private"),
                 submit_reply_visit(1782, chat=CHAT - 1)]
-check("разовый ответ ждёт похода нужного автора именно в заданном чате",
+check("бот отвечает только на походы нужного автора в заданном чате",
       other_visits == ["pending"] * 3 and not replies() and sql(f"select done_at is null from bot_actions where id = {rid}") == "t",
       (other_visits, replies()))
 status = submit_reply_visit(1783)
@@ -1291,8 +1291,14 @@ check("бот отвечает на исходный пост, а поход ж�
       and replies()[0]["reply_parameters"] == {"message_id": 1783, "allow_sending_without_reply": False}
       and sql(f"select result from bot_actions where id = {rid}") == "ok", (status, replies()))
 status = submit_reply_visit(1784)
-check("следующий поход не повторяет разовый ответ", status == "pending" and len(replies()) == 1, (status, replies()))
-sql("delete from visits where id in (select visit_id from bot_posts where source_msg between 1780 and 1784)")
+card("send", cid="reply-1784-again")
+check("бот отвечает на следующий поход и пропускает повторное нажатие",
+      status == "pending" and len(replies()) == 2 and replies()[1]["reply_parameters"]["message_id"] == 1784,
+      (status, replies()))
+sql(f"update bot_actions set done_at = now() where id = {rid}")
+status = submit_reply_visit(1785)
+check("после отключения новые походы идут без этого ответа", status == "pending" and len(replies()) == 2, (status, replies()))
+sql("delete from visits where id in (select visit_id from bot_posts where source_msg between 1780 and 1785)")
 sql("delete from bot_actions")
 
 print("Вход на сайт кодом из бота")

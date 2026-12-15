@@ -83,15 +83,12 @@ function jokesFor(st: Any, confirmedPrice: number | null): string[] {
   return jokes;
 }
 
-async function replyToNextVisit(st: Any): Promise<boolean> {
+async function replyToVisit(st: Any): Promise<boolean> {
   if (st.chatType === "private" || !st.source) return false;
-  const { data: action } = await sb.from("bot_actions").select("id, payload").eq("kind", "reply_next_visit")
+  const { data: action } = await sb.from("bot_actions").select("id, payload").eq("kind", "reply_to_visit")
     .eq("chat_id", st.chat).eq("payload->>player_id", st.authorId).is("done_at", null).order("id").limit(1).maybeSingle();
   if (!action) return false;
-  // Забираем действие до отправки, чтобы два похода или повтор вебхука не дали два ответа.
-  const { data: claimed } = await sb.from("bot_actions").update({ done_at: new Date().toISOString() })
-    .eq("id", action.id).is("done_at", null).select("id").maybeSingle();
-  if (!claimed) return false;
+  // Черновик уже забран в sendDraft; повтор вебхука сюда не дойдёт.
   const sent = await tg("sendMessage", {
     chat_id: st.chat, text: action.payload.text,
     reply_parameters: { message_id: st.source, allow_sending_without_reply: false },
@@ -905,7 +902,7 @@ async function submit(st: Any, lg: Any, tgId: number) {
   if (st.chatType !== "private") { await react(st.chat, st.source, "👀"); await react(st.chat, st.card, "👀"); }
   // пасхалки — отдельным сообщением, не в самой карточке (её потом ещё правят решением Комиссии); на настоящей
   // цене бани (последняя запись в bath_prices), а не на догадке из этого поста — у новой бани цены ещё нет
-  if (!(await replyToNextVisit(st))) {
+  if (!(await replyToVisit(st))) {
     const { data: cp } = await sb.from("bath_prices").select("price").eq("bath_id", bathId).order("price_date", { ascending: false }).limit(1).maybeSingle();
     const jokes = jokesFor(st, cp?.price ?? null);
     if (jokes.length) await send(st.chat, jokes.join("\n"), undefined, st.chatType === "private" ? undefined : st.source);
@@ -2365,7 +2362,7 @@ Deno.serve(async (req) => {
   // действия по просьбе владельца из bot_actions (пишет только service_role): поменять реакцию на сообщении, прислать опрос
   // или сообщение с кнопкой мини-приложения
   if (url.searchParams.get("actions")) {
-    const { data: rows } = await sb.from("bot_actions").select("*").neq("kind", "reply_next_visit").is("done_at", null).order("id").limit(20);
+    const { data: rows } = await sb.from("bot_actions").select("*").neq("kind", "reply_to_visit").is("done_at", null).order("id").limit(20);
     for (const a of rows ?? []) {
       // сначала забираем строку себе: два вызова разом не пришлют опрос дважды
       const { data: mine } = await sb.from("bot_actions").update({ done_at: new Date().toISOString() }).eq("id", a.id).is("done_at", null).select("id");
