@@ -82,6 +82,26 @@ function jokesFor(st: Any, confirmedPrice: number | null): string[] {
   if (st.bathType === "spa") jokes.push(pick(SPA_JOKES));
   return jokes;
 }
+
+async function replyToNextVisit(st: Any): Promise<boolean> {
+  if (st.chatType === "private" || !st.source) return false;
+  const { data: action } = await sb.from("bot_actions").select("id, payload").eq("kind", "reply_next_visit")
+    .eq("chat_id", st.chat).eq("payload->>player_id", st.authorId).is("done_at", null).order("id").limit(1).maybeSingle();
+  if (!action) return false;
+  // Забираем действие до отправки, чтобы два похода или повтор вебхука не дали два ответа.
+  const { data: claimed } = await sb.from("bot_actions").update({ done_at: new Date().toISOString() })
+    .eq("id", action.id).is("done_at", null).select("id").maybeSingle();
+  if (!claimed) return false;
+  const sent = await tg("sendMessage", {
+    chat_id: st.chat, text: action.payload.text,
+    reply_parameters: { message_id: st.source, allow_sending_without_reply: false },
+  });
+  await sb.from("bot_actions").update({
+    result: sent.ok ? "ok" : String(sent.description ?? "нет ответа").slice(0, 200),
+    ...(sent.ok ? { message_id: sent.result.message_id } : {}),
+  }).eq("id", action.id);
+  return sent.ok;
+}
 // время не указали — считаем экспресс (до 2,5 ч), через 2,5 часа спросим, не была ли долгая
 const durLabel = (m: number | null) => (m != null && m > 150 ? "🔥 долгая, больше 2,5 ч" : "⚡ экспресс, до 2,5 ч");
 
@@ -885,9 +905,11 @@ async function submit(st: Any, lg: Any, tgId: number) {
   if (st.chatType !== "private") { await react(st.chat, st.source, "👀"); await react(st.chat, st.card, "👀"); }
   // пасхалки — отдельным сообщением, не в самой карточке (её потом ещё правят решением Комиссии); на настоящей
   // цене бани (последняя запись в bath_prices), а не на догадке из этого поста — у новой бани цены ещё нет
-  const { data: cp } = await sb.from("bath_prices").select("price").eq("bath_id", bathId).order("price_date", { ascending: false }).limit(1).maybeSingle();
-  const jokes = jokesFor(st, cp?.price ?? null);
-  if (jokes.length) await send(st.chat, jokes.join("\n"), undefined, st.chatType === "private" ? undefined : st.source);
+  if (!(await replyToNextVisit(st))) {
+    const { data: cp } = await sb.from("bath_prices").select("price").eq("bath_id", bathId).order("price_date", { ascending: false }).limit(1).maybeSingle();
+    const jokes = jokesFor(st, cp?.price ?? null);
+    if (jokes.length) await send(st.chat, jokes.join("\n"), undefined, st.chatType === "private" ? undefined : st.source);
+  }
 
   const commission = lg.accounts.filter((a: Any) => a.tg_id && lg.players.find((p: Any) => p.id === a.player_id)?.is_commission);
   const note = `🔔 Поход от <b>${esc(st.authorNick)}</b>${link ? ` · <a href="${link}">пост</a>` : ""}\n\n${summary}` + await placeNote(bathId);
@@ -2343,7 +2365,7 @@ Deno.serve(async (req) => {
   // действия по просьбе владельца из bot_actions (пишет только service_role): поменять реакцию на сообщении, прислать опрос
   // или сообщение с кнопкой мини-приложения
   if (url.searchParams.get("actions")) {
-    const { data: rows } = await sb.from("bot_actions").select("*").is("done_at", null).order("id").limit(20);
+    const { data: rows } = await sb.from("bot_actions").select("*").neq("kind", "reply_next_visit").is("done_at", null).order("id").limit(20);
     for (const a of rows ?? []) {
       // сначала забираем строку себе: два вызова разом не пришлют опрос дважды
       const { data: mine } = await sb.from("bot_actions").update({ done_at: new Date().toISOString() }).eq("id", a.id).is("done_at", null).select("id");
