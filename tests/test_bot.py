@@ -1659,6 +1659,33 @@ vid, draft, mine_txt, copy_txt = dm_visit("Василевские 3ч", 1330)
 check("…вне кубка долгой — тоже", "после подтверждения" not in draft + mine_txt + copy_txt and "долгая, больше 2,5 ч" in mine_txt, (draft, mine_txt, copy_txt))
 sql(f"delete from visits where id = {vid}"); sql("delete from bot_sessions")
 
+print("Уточнение длительности на доверии")
+bath = sql("insert into baths (name, status, type) values ('Тест-Уточнение-Экспресс', 'ok', 'public') returning id").splitlines()[0]
+vid = cup_visit(1, 180, 7781, 7782)
+sql(f"update visits set bath_id = {bath} where id = {vid}")
+sql(f"insert into visit_players (visit_id, player_id, duration_min) select {vid}, id, 120 from players where nick = 'Ден'")
+sql(f"update visits set status = 'ok', moderated_by = (select id from players where nick = 'Витёк') where id = {vid}")
+wait(f"select left(coalesce(verdict_text, ''), 11) from bot_posts where visit_id = {vid}", "👍 Засчитано")
+req("POST", "/functions/v1/recompute", {})
+def long_points():
+    return sql(f"""select coalesce(string_agg(nick, ',' order by nick), '') from visit_points
+                   where visit_id = {vid} and lines @> '[["long",1]]'::jsonb""")
+
+check("долгая засчитана сразу; у участника с отдельным экспрессом балла нет", long_points() == "Леха" and long_ok(vid) == "f")
+answer_to(7783, 7782, "я не долгая", who=901, bot=True)
+check("личное уточнение не меняет общую длительность", dur(vid) == 180)
+answer_to(7784, 7781, "нет, не долгая, экспресс", who=901)
+check("ответ участника на пост делает поход экспрессом и снимает балл", dur(vid) == 120 and long_points() == ""
+      and "Экспресс — уточнил Ден" in sql(f"select long_note from bot_posts where visit_id = {vid}"))
+answer_to(7785, 7782, "долгая была", bot=True)
+check("уточнение на карточке возвращает балл без подтверждения, отдельный экспресс остаётся",
+      dur(vid) > 150 and long_ok(vid) == "f" and long_points() == "Леха")
+sql(f"update visits set entered_at = now() - interval '9 hours' where id = {vid}")
+answer_to(7786, 7781, "экспресс")
+check("после 8 часов участник не меняет общую длительность", dur(vid) > 150 and long_points() == "Леха")
+sql(f"delete from visits where id = {vid}")
+sql(f"delete from baths where id = {bath}")
+
 print("Диагностика")
 diag = req("GET", "/functions/v1/tg-bot?diag=1")[1]
 check("?diag отдаёт из журнала только время и тип", all(set(e) <= {"at", "kind"} for e in diag.get("log") or []), diag)

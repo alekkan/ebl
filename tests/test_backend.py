@@ -726,6 +726,12 @@ check("подтвердили — долгая и в кубке, и в чемп�
       and all("long" in l for l in champ().values()), (c[(cv1, "Шурик")], champ()))
 s, r = req("PATCH", row, {"long_ok": False}, token=vitek, headers={"Prefer": "return=representation"})
 check("Комиссия может снять ошибочное подтверждение", s == 200 and r and r[0]["long_ok"] is False, (s, r))
+sql("update settings set value = jsonb_set(value, '{to}', to_jsonb((select starts_at from cup_rounds where n = 2))) where key = 'long_confirm'")
+sql(f"update visits set duration_min = 180 where id = {cv3}")
+req("POST", "/functions/v1/recompute", {})
+champ3 = sql(f"select lines @> '[[\"long\",1]]'::jsonb from visit_points where visit_id = {cv3} and nick = 'Шурик'")
+check("в новом туре долгая на доверии в обоих зачётах, в прежнем ещё нужна отметка",
+      champ3 == "t" and "long" in keys(cpts()[(cv3, "Шурик")]) and all("long" not in l for l in champ().values()))
 sql("delete from settings where key = 'long_confirm'")
 req("POST", "/functions/v1/recompute", {})
 check("срока нет (кубок кончился) — долгая снова без подтверждения", all("long" in l for l in champ().values()), champ())

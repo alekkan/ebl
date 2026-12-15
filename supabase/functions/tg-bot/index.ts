@@ -1688,7 +1688,44 @@ function longRefusal(res: string, since: number | null) {
   if (res === "late") return LONG_LATE;
   return `${LONG_STRANGER} 🙂`;
 }
-// На время кубка (26.11, решение лиги) долгую подтверждает сам участник: ответом на сообщение о походе — свой пост, карточку
+async function visitIdByReply(chat: number, replyTo: number): Promise<number | null> {
+  const { data: post } = await sb.from("bot_posts").select("visit_id")
+    .or(`and(chat_id.eq.${chat},or(source_msg.eq.${replyTo},card_msg.eq.${replyTo})),and(league_chat.eq.${chat},league_msg.eq.${replyTo})`).limit(1).maybeSingle();
+  return post?.visit_id ?? null;
+}
+
+// На доверии участник может уточнить общую длительность ответом на пост или карточку. Свои отметки у отдельных участников остаются.
+async function correctDurationReply(msg: Any): Promise<boolean> {
+  const replyTo = msg?.reply_to_message?.message_id, chat = msg?.chat?.id, tgId = msg?.from?.id;
+  if (!replyTo || !chat || !tgId || msg.from.is_bot) return false;
+  const text = (msg.text ?? msg.caption ?? "").replace(CALL, " ").trim();
+  const express = /^(?:(?:нет|все[ -]таки|поправка)[,.:\s]+)*(?:не (?:была )?долгая(?: была)?(?:[, —-]+экспресс)?|(?:был[ао]? )?экспресс)[.!…]*$/u.test(norm(text));
+  if (!express && !isLongClaim(text)) return false;
+  const visitId = await visitIdByReply(chat, replyTo);
+  if (!visitId) return false;
+  const { data: v } = await sb.from("visits").select("duration_min, posted_at, entered_at, status, visit_players(player_id)")
+    .eq("id", visitId).maybeSingle();
+  if (!v || longGated(await setting("long_confirm"), v.posted_at)) return false;
+  const me = (await whoIs(tgId))?.players as Any;
+  if (v.status === "rejected" || !me || !(v.visit_players ?? []).some((p: Any) => p.player_id === me.id)) return true;
+  if (msg.photo) await photoToVisit(msg, visitId, me);
+  if (msg.date * 1000 - new Date(v.entered_at).getTime() > LONG_MAX) {
+    await react(chat, msg.message_id, "🤔");
+    return true;
+  }
+  if ((v.duration_min <= LONG) === express) return true;
+  const { data: changed } = await sb.from("visits").update({ duration_min: express ? 120 : LONG + 1 }).eq("id", visitId)
+    .eq("duration_min", v.duration_min).neq("status", "rejected").select("status").maybeSingle();
+  if (!changed) return true;
+  const label = express ? "⚡ Экспресс" : "🔥 Долгая";
+  await sb.from("bot_posts").update({ long_note: `${label} — уточнил ${esc(me.nick)}` }).eq("visit_id", visitId);
+  if (changed.status === "ok") await fetch(`${BASE}/functions/v1/recompute`, { method: "POST" }).catch(() => null);
+  if (!(await refreshVisit(visitId))) await refreshCard(visitId);
+  await react(chat, msg.message_id, express ? "👌" : "🔥");
+  return true;
+}
+
+// В первых трёх турах долгую подтверждает сам участник: ответом на сообщение о походе — свой пост, карточку
 // бота или её копию в чате лиги — не раньше чем через 2,5 часа после поста и не позже 8 (как и сама отметка долгой). Это и есть
 // вторая отметка от любого из похода, текст любой. Поход должен быть отмечен долгим — или в самом ответе слово «долгая».
 // Текст ответа не храним.
@@ -1697,12 +1734,11 @@ async function longByReply(msg: Any) {
   if (!replyTo || !tgId || msg.from.is_bot || !chat) return;
   const gate = await setting("long_confirm");
   if (!longGated(gate, msg.date * 1000)) return;   // вне кубка — сразу выходим, в базу за постом не ходим
-  const { data: post } = await sb.from("bot_posts").select("visit_id")
-    .or(`and(chat_id.eq.${chat},or(source_msg.eq.${replyTo},card_msg.eq.${replyTo})),and(league_chat.eq.${chat},league_msg.eq.${replyTo})`).limit(1).maybeSingle();
-  if (!post) return;
+  const visitId = await visitIdByReply(chat, replyTo);
+  if (!visitId) return;
   const me = (await whoIs(tgId))?.players as Any;
   if (!me) return;
-  const { data: v } = await sb.from("visits").select("duration_min, posted_at, created_at, long_ok, status, visit_players(player_id)").eq("id", post.visit_id).maybeSingle();
+  const { data: v } = await sb.from("visits").select("duration_min, posted_at, created_at, long_ok, status, visit_players(player_id)").eq("id", visitId).maybeSingle();
   if (!v || v.long_ok || v.status === "rejected" || !(v.visit_players ?? []).some((p: Any) => p.player_id === me.id)) return;
   const posted = new Date(v.posted_at ?? v.created_at).getTime(), gap = msg.date * 1000 - posted;
   if (!longGated(gate, posted) || gap < LONG * 60e3 || gap > LONG_MAX) return;
@@ -1710,13 +1746,13 @@ async function longByReply(msg: Any) {
   if (LONG_NOT.test(norm(text))) return;   // «не долгая» — не подтверждение
   if (v.duration_min <= LONG) {
     if (!longInReply(text)) return;   // поход экспресс, про долгую в ответе ни слова — просто разговор
-    await sb.from("visits").update({ duration_min: LONG + 1 }).eq("id", post.visit_id);
+    await sb.from("visits").update({ duration_min: LONG + 1 }).eq("id", visitId);
   }
-  const { data: done } = await sb.from("visits").update({ long_ok: true }).eq("id", post.visit_id).eq("long_ok", false).select("id");
+  const { data: done } = await sb.from("visits").update({ long_ok: true }).eq("id", visitId).eq("long_ok", false).select("id");
   if (!done?.length) return;
-  await sb.from("bot_posts").update({ long_note: `${LONG_PROOF}${esc(me.nick)}` }).eq("visit_id", post.visit_id);
+  await sb.from("bot_posts").update({ long_note: `${LONG_PROOF}${esc(me.nick)}` }).eq("visit_id", visitId);
   await react(chat, msg.message_id, "🔥");
-  await longChanged(post.visit_id);   // триггер в базе тоже позовёт — второй вызов ничего не изменит
+  await longChanged(visitId);   // триггер в базе тоже позовёт — второй вызов ничего не изменит
 }
 async function claimLong(msg: Any, me: Any) {
   const { data: mine } = await sb.from("visit_players").select("visit_id, visits!inner(entered_at, status)").eq("player_id", me.id)
@@ -2424,17 +2460,20 @@ Deno.serve(async (req) => {
     || m.reply_to_message?.from?.username?.toLowerCase() === BOT || EBLANY.test(text);
   const maybeAnswer = m && (m.location || m.venue || /https?:\/\//.test(text) || looksLikeAddress(text));
   if (!addressed) {
+    if (m?.reply_to_message) {
+      try { if (await correctDurationReply(m)) return new Response("ok"); } catch (e) { console.error("tg-bot", e); }
+    }
     // фото альбома без подписи: подпись с отметкой бота могла быть у соседнего фото — возьмём, только если так и есть
     if (m?.photo && m.media_group_id && !text && m.from && !m.from.is_bot) { try { await albumPhoto(m); } catch (e) { console.error("tg-bot", e); } }
     else if (maybeAnswer) { try { await onMessage(m); } catch (e) { console.error("tg-bot", e); } }
-    // ответ на свой пост о походе боту не адресован, но на время кубка подтверждает долгую (смотрим только номер сообщения)
+    // В прежних турах ответ на свой пост о походе мог подтверждать долгую.
     if (m?.reply_to_message) { try { await longByReply(m); } catch (e) { console.error("tg-bot", e); } }
     return new Response("ok");
   }
   await sb.from("bot_log").insert({ kind: m ? `message:${m.chat?.type}` : update.callback_query ? "callback" : "other",
     detail: m ? `ents=${JSON.stringify((m.entities ?? m.caption_entities ?? []).map((e: Any) => e.type))}` : update.callback_query?.data ?? null });
   try {
-    if (update.message) { await onMessage(update.message); await longByReply(update.message); }   // сначала «долгая» из ответа, потом подтверждение
+    if (update.message && !(await correctDurationReply(update.message))) { await onMessage(update.message); await longByReply(update.message); }
     else if (update.callback_query) await onCallback(update.callback_query);
   } catch (e) {
     console.error("tg-bot", e);
