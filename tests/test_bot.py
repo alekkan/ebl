@@ -1271,22 +1271,27 @@ rid = sql(f"""insert into bot_actions (kind, chat_id, payload)
               from players where nick = 'Леха' returning id""").splitlines()[0]
 replies = lambda: [p for m, p in TELEGRAM.calls[seen:] if m == "sendMessage" and p.get("text") == "Разовая пасхалка"]
 req("POST", "/functions/v1/tg-bot?actions=1", {})
-for mid, who, chat, chat_type in ((1780, 901, CHAT, "supergroup"), (1781, ME, ME, "private"), (1782, ME, CHAT - 1, "supergroup")):
+
+def submit_reply_visit(mid, who=ME, chat=CHAT, chat_type="supergroup"):
     prefix = "" if chat_type == "private" else "@eblsu_bot "
-    post(f"{prefix}Василевские 2ч один", mid, who=who, chat=chat, chat_type=chat_type)
+    draft = post(f"{prefix}Василевские 2ч один", mid, who=who, chat=chat, chat_type=chat_type)
+    if draft.get("dup"):
+        card("do", who=who, chat=chat, chat_type=chat_type, cid=f"reply-other-{mid}")
     card("send", who=who, chat=chat, chat_type=chat_type, cid=f"reply-{mid}")
+    return sql(f"select status from visits join bot_posts on visit_id = visits.id where chat_id = {chat} and source_msg = {mid}")
+
+other_visits = [submit_reply_visit(1780, who=901), submit_reply_visit(1781, chat=ME, chat_type="private"),
+                submit_reply_visit(1782, chat=CHAT - 1)]
 check("разовый ответ ждёт похода нужного автора именно в заданном чате",
-      not replies() and sql(f"select done_at is null from bot_actions where id = {rid}") == "t", replies())
-post("@eblsu_bot Василевские 2ч один", 1783)
-card("send", cid="reply-1783")
+      other_visits == ["pending"] * 3 and not replies() and sql(f"select done_at is null from bot_actions where id = {rid}") == "t",
+      (other_visits, replies()))
+status = submit_reply_visit(1783)
 check("бот отвечает на исходный пост, а поход ждёт Комиссию",
-      len(replies()) == 1 and replies()[0]["chat_id"] == CHAT
+      status == "pending" and len(replies()) == 1 and replies()[0]["chat_id"] == CHAT
       and replies()[0]["reply_parameters"] == {"message_id": 1783, "allow_sending_without_reply": False}
-      and sql(f"select result from bot_actions where id = {rid}") == "ok"
-      and sql(f"select status from visits join bot_posts on visit_id = visits.id where chat_id = {CHAT} and source_msg = 1783") == "pending", replies())
-post("@eblsu_bot Василевские 2ч один", 1784)
-card("send", cid="reply-1784")
-check("следующий поход не повторяет разовый ответ", len(replies()) == 1, replies())
+      and sql(f"select result from bot_actions where id = {rid}") == "ok", (status, replies()))
+status = submit_reply_visit(1784)
+check("следующий поход не повторяет разовый ответ", status == "pending" and len(replies()) == 1, (status, replies()))
 sql("delete from visits where id in (select visit_id from bot_posts where source_msg between 1780 and 1784)")
 sql("delete from bot_actions")
 
