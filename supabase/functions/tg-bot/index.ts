@@ -83,15 +83,14 @@ function jokesFor(st: Any, confirmedPrice: number | null): string[] {
   return jokes;
 }
 
-async function replyToVisit(st: Any): Promise<boolean> {
-  if (st.chatType === "private" || !st.source) return false;
+async function replyToVisit(chat: number, messageId: number, playerId: string): Promise<boolean> {
+  if (!messageId) return false;
   const { data: action } = await sb.from("bot_actions").select("id, payload").eq("kind", "reply_to_visit")
-    .eq("chat_id", st.chat).eq("payload->>player_id", st.authorId).is("done_at", null).order("id").limit(1).maybeSingle();
+    .eq("chat_id", chat).eq("payload->>player_id", playerId).is("done_at", null).order("id").limit(1).maybeSingle();
   if (!action) return false;
-  // Черновик уже забран в sendDraft; повтор вебхука сюда не дойдёт.
   const sent = await tg("sendMessage", {
-    chat_id: st.chat, text: action.payload.text,
-    reply_parameters: { message_id: st.source, allow_sending_without_reply: false },
+    chat_id: chat, text: action.payload.text,
+    reply_parameters: { message_id: messageId, allow_sending_without_reply: false },
   });
   await sb.from("bot_actions").update({
     result: sent.ok ? "ok" : String(sent.description ?? "нет ответа").slice(0, 200),
@@ -902,7 +901,8 @@ async function submit(st: Any, lg: Any, tgId: number) {
   if (st.chatType !== "private") { await react(st.chat, st.source, "👀"); await react(st.chat, st.card, "👀"); }
   // пасхалки — отдельным сообщением, не в самой карточке (её потом ещё правят решением Комиссии); на настоящей
   // цене бани (последняя запись в bath_prices), а не на догадке из этого поста — у новой бани цены ещё нет
-  if (!(await replyToVisit(st))) {
+  const replied = st.chatType !== "private" && await replyToVisit(st.chat, st.source, st.authorId);
+  if (!replied) {
     const { data: cp } = await sb.from("bath_prices").select("price").eq("bath_id", bathId).order("price_date", { ascending: false }).limit(1).maybeSingle();
     const jokes = jokesFor(st, cp?.price ?? null);
     if (jokes.length) await send(st.chat, jokes.join("\n"), undefined, st.chatType === "private" ? undefined : st.source);
@@ -1032,7 +1032,7 @@ function leagueText(p: Any): string {
 async function leagueCopy(visitId: number): Promise<boolean> {
   const { data: p } = await sb.from("bot_posts").select("chat_id, card_text, long_note, verdict_text, league_msg").eq("visit_id", visitId).maybeSingle();
   if (!p?.card_text || p.chat_id < 0 || p.league_msg != null) return false;   // пост в группе или копия уже есть
-  const { data: v } = await sb.from("visits").select("status, author:players!visits_created_by_fkey(nick)").eq("id", visitId).maybeSingle();
+  const { data: v } = await sb.from("visits").select("status, created_by, author:players!visits_created_by_fkey(nick)").eq("id", visitId).maybeSingle();
   const chat = Number(await setting("league_chat")) || 0;
   if (!chat || v?.status !== "pending") return false;
   // защита от повтора: отправка и ?refresh могут прийти разом — пишет тот, кто первым занял строку
@@ -1043,6 +1043,7 @@ async function leagueCopy(visitId: number): Promise<boolean> {
   if (!r.ok) { await sb.from("bot_posts").update({ league_msg: null }).eq("visit_id", visitId); return false; }
   await sb.from("bot_posts").update({ league_chat: chat, league_msg: r.result.message_id, league_head: head }).eq("visit_id", visitId);
   await react(chat, r.result.message_id, "👀");
+  await replyToVisit(chat, r.result.message_id, v.created_by);
   return true;
 }
 
@@ -1130,7 +1131,7 @@ async function siteVisit(visitId: number): Promise<boolean> {
   // короткая пауза на случай старой страницы, которая дописывает компанию отдельным запросом
   await new Promise((r) => setTimeout(r, 800));
   const { data: v } = await sb.from("visits")
-    .select("status, source, bath_id, duration_min, created_at, baths(name, type), author:players!visits_created_by_fkey(nick), enterer:players!visits_entered_by_fkey(nick), visit_players(players(nick))")
+    .select("status, source, bath_id, duration_min, created_at, created_by, entered_by, baths(name, type), author:players!visits_created_by_fkey(nick), enterer:players!visits_entered_by_fkey(nick), visit_players(players(nick))")
     .eq("id", visitId).maybeSingle();
   // только свежий поход с сайта, который ждёт решения
   if (!v || v.source !== "site" || v.status !== "pending" || Date.now() - new Date(v.created_at).getTime() > 15 * 60e3) return false;
@@ -1155,6 +1156,7 @@ async function siteVisit(visitId: number): Promise<boolean> {
       // это и пост похода, и его карточка: решение Комиссии допишется правкой, а не новым сообщением
       await sb.from("bot_posts").update({ source_msg: r.result.message_id, card_msg: r.result.message_id, card_text: cardText }).eq("visit_id", visitId);
       await react(chat, r.result.message_id, "👀");
+      if (!v.entered_by && await replyToVisit(chat, r.result.message_id, v.created_by)) return;
     }
     if (vv.baths?.type === "spa") await send(chat, pick(SPA_JOKES));
   };

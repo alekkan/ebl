@@ -1267,12 +1267,12 @@ check("гость в bot_actions не пишет", req("POST", "/rest/v1/bot_act
 
 seen = len(TELEGRAM.calls)
 rid = sql(f"""insert into bot_actions (kind, chat_id, payload)
-              select 'reply_to_visit', {CHAT}, jsonb_build_object('player_id', id, 'text', 'Проверка ответа')
+              select 'reply_to_visit', {league}, jsonb_build_object('player_id', id, 'text', 'Проверка ответа')
               from players where nick = 'Леха' returning id""").splitlines()[0]
 replies = lambda: [p for m, p in TELEGRAM.calls[seen:] if m == "sendMessage" and p.get("text") == "Проверка ответа"]
 req("POST", "/functions/v1/tg-bot?actions=1", {})
 
-def submit_reply_visit(mid, who=ME, chat=CHAT, chat_type="supergroup"):
+def submit_reply_visit(mid, who=ME, chat=league, chat_type="supergroup"):
     prefix = "" if chat_type == "private" else "@eblsu_bot "
     draft = post(f"{prefix}Василевские 2ч один", mid, who=who, chat=chat, chat_type=chat_type)
     if draft.get("dup"):
@@ -1280,24 +1280,52 @@ def submit_reply_visit(mid, who=ME, chat=CHAT, chat_type="supergroup"):
     card("send", who=who, chat=chat, chat_type=chat_type, cid=f"reply-{mid}")
     return sql(f"select status from visits join bot_posts on visit_id = visits.id where chat_id = {chat} and source_msg = {mid}")
 
-other_visits = [submit_reply_visit(1780, who=901), submit_reply_visit(1781, chat=ME, chat_type="private"),
-                submit_reply_visit(1782, chat=CHAT - 1)]
+other_visits = [submit_reply_visit(1780, who=901), submit_reply_visit(1782, chat=league - 1)]
 check("бот отвечает только на походы нужного автора в заданном чате",
-      other_visits == ["pending"] * 3 and not replies() and sql(f"select done_at is null from bot_actions where id = {rid}") == "t",
+      other_visits == ["pending"] * 2 and not replies() and sql(f"select done_at is null from bot_actions where id = {rid}") == "t",
       (other_visits, replies()))
 status = submit_reply_visit(1783)
 check("бот отвечает на исходный пост, а поход ждёт Комиссию",
-      status == "pending" and len(replies()) == 1 and replies()[0]["chat_id"] == CHAT
+      status == "pending" and len(replies()) == 1 and replies()[0]["chat_id"] == league
       and replies()[0]["reply_parameters"] == {"message_id": 1783, "allow_sending_without_reply": False}
       and sql(f"select result from bot_actions where id = {rid}") == "ok", (status, replies()))
 status = submit_reply_visit(1784)
-card("send", cid="reply-1784-again")
+card("send", chat=league, cid="reply-1784-again")
 check("бот отвечает на следующий поход и пропускает повторное нажатие",
       status == "pending" and len(replies()) == 2 and replies()[1]["reply_parameters"]["message_id"] == 1784,
       (status, replies()))
+status = submit_reply_visit(1781, chat=ME, chat_type="private")
+private_visit, copy_id = sql(f"select visit_id || '|' || league_msg from bot_posts where chat_id = {ME} and source_msg = 1781").split("|")
+req("POST", f"/functions/v1/tg-bot?refresh={private_visit}", {})
+check("из лички ответ идёт под копией в общем чате, обновление его не повторяет",
+      status == "pending" and len(replies()) == 3 and replies()[2]["chat_id"] == league
+      and replies()[2]["reply_parameters"]["message_id"] == int(copy_id), (status, replies()))
+
+# Убираем гонку с триггером: в сценарии сами вызываем тот же обработчик новых походов.
+reply_furl = sql("select value::text from settings where key = 'functions_url'")
+sql("update settings set value = 'null'::jsonb where key = 'functions_url'")
+try:
+    site_reply = sql("insert into visits (bath_id, entered_at, duration_min, created_by) "
+                     "select 5, now(), 90, id from players where nick = 'Леха' returning id").splitlines()[0]
+    site_reply_by = sql("insert into visits (bath_id, entered_at, duration_min, created_by, entered_by) "
+                        "select 5, now(), 90, id, (select id from players where nick = 'Витёк') "
+                        "from players where nick = 'Леха' returning id").splitlines()[0]
+finally:
+    sql(f"update settings set value = '{reply_furl}'::jsonb where key = 'functions_url'")
+req("POST", f"/functions/v1/tg-bot?new={site_reply}", {})
+req("POST", f"/functions/v1/tg-bot?new={site_reply}", {})
+site_card = sql(f"select card_msg from bot_posts where visit_id = {site_reply}")
+check("с сайта ответ идёт под карточкой в общем чате и приходит один раз",
+      site_card and len(replies()) == 4 and replies()[3]["chat_id"] == league
+      and replies()[3]["reply_parameters"]["message_id"] == int(site_card), replies())
+req("POST", f"/functions/v1/tg-bot?new={site_reply_by}", {})
+check("когда поход за участника внесла Комиссия, ответ ему не отправляется",
+      bool(sql(f"select card_msg from bot_posts where visit_id = {site_reply_by}")) and len(replies()) == 4, replies())
+sql(f"delete from visits where id in ({site_reply}, {site_reply_by})")
+
 sql(f"update bot_actions set done_at = now() where id = {rid}")
 status = submit_reply_visit(1785)
-check("после отключения новые походы идут без этого ответа", status == "pending" and len(replies()) == 2, (status, replies()))
+check("после отключения новые походы идут без этого ответа", status == "pending" and len(replies()) == 4, (status, replies()))
 sql("delete from visits where id in (select visit_id from bot_posts where source_msg between 1780 and 1785)")
 sql("delete from bot_actions")
 
