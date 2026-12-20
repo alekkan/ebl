@@ -815,10 +815,19 @@ with sync_playwright() as pw:
         # фото похода: лента в карточке бани и просмотр во весь экран (docs/photos.md); файлы — в заглушке хранилища
         sql("delete from visit_photos where key like 'sitetest%'")
         pkeys = [f"sitetest{vid}a", f"sitetest{vid}b"]
+        # Нужны настоящие JPEG: проверяем, что браузер их нарисовал, а не только поставил src.
+        def jpeg_bytes(w, h):
+            data = s.js("""([w,h]) => {
+              const c = document.createElement('canvas'); c.width = w; c.height = h;
+              const ctx = c.getContext('2d'); ctx.fillStyle = '#406338'; ctx.fillRect(0,0,w,h);
+              return c.toDataURL('image/jpeg').split(',')[1];
+            }""", [w, h])
+            return base64.b64decode(data)
+        large_jpeg, small_jpeg = jpeg_bytes(800, 600), jpeg_bytes(320, 240)
         for k in pkeys:
             sql(f"insert into visit_photos (visit_id, added_by, source, key, w, h, ready) values ({vid}, '{player_id('Шурик')}', 'site', '{k}', 800, 600, true)")
-            for suf in ("", "_s"):
-                TELEGRAM.s3[f"ebl-photos/{k}{suf}.jpg"] = {"body": stub.jpeg(k), "type": "image/jpeg", "cache": None}
+            for suf, body in (("", large_jpeg), ("_s", small_jpeg)):
+                TELEGRAM.s3[f"ebl-photos/{k}{suf}.jpg"] = {"body": body, "type": "image/jpeg", "cache": None}
         s.page.reload(); s.page.wait_for_function("() => !document.getElementById('boot')", timeout=20000)
         s.view("map"); s.page.fill("#q", "Василевские"); s.page.wait_for_timeout(300)
         s.page.click(f'#list .item[data-id="{bath}"]')
@@ -828,13 +837,51 @@ with sync_playwright() as pw:
           return ph.length === 3 && ph[0].querySelector('span')?.innerText === 'сегодня' && !ph[1].querySelector('span') && !ph[2].querySelector('span');
         }"""))   # три фото одного похода: загруженное через форму и два подложенных
         s.page.click("#dPhotos .ph >> nth=1")
+        s.page.wait_for_selector("#pvImg:not([hidden])", timeout=5000)
         check("фото открывается во весь экран: большое, «2 / 3»", s.js(f"""() => !document.getElementById('photoModal').hidden
-          && document.getElementById('pvImg').src.endsWith('{pkeys[0]}.jpg') && document.getElementById('pvCap').innerText.startsWith('2 / 3')"""))
+          && document.getElementById('pvImg').src.endsWith('{pkeys[0]}.jpg') && document.getElementById('pvImg').naturalWidth === 800
+          && document.getElementById('pvStatus').hidden && document.getElementById('pvCap').innerText.startsWith('2 / 3')"""))
         s.page.keyboard.press("ArrowRight")
         check("стрелка — следующее фото", s.js(f"() => document.getElementById('pvImg').src.endsWith('{pkeys[1]}.jpg')"))
         s.page.keyboard.press("Escape")
         check("Esc закрывает просмотр, карточка бани остаётся", s.js("() => document.getElementById('photoModal').hidden && !document.getElementById('drawer').hidden"))
         s.page.click("#drawer .x")
+        phone = Site(browser, url + f"#bath={bath}", sess=shurik, mobile=True, name="phone-photos")
+        phone.page.wait_for_selector("#dPhotos:not([hidden]) .ph", timeout=8000)
+        delayed = []
+        phone.page.route(f"{PHOTOS}/{pkeys[0]}.jpg", lambda route: delayed.append(route))
+        phone.page.click("#dPhotos .ph >> nth=1")
+        phone.page.wait_for_function("() => document.getElementById('pvThumb').naturalWidth === 320", timeout=5000)
+        check("на телефоне при медленной загрузке сразу есть увеличенное превью и статус",
+              phone.js("""() => {
+                const t = document.getElementById('pvThumb');
+                return !t.hidden && t.getBoundingClientRect().width > 300 && document.getElementById('pvImg').hidden
+                  && /Загружаю/.test(document.getElementById('pvStatus').innerText);
+              }""") and len(delayed) == 1)
+        phone.page.wait_for_selector("#pvRetry:not([hidden])", timeout=10000)
+        check("если оригинал задержался, превью остаётся и есть повтор", phone.js("() => !document.getElementById('pvThumb').hidden && /долго загружается/.test(document.getElementById('pvStatus').innerText)"))
+        delayed[0].fulfill(body=large_jpeg, content_type="image/jpeg")
+        phone.page.wait_for_selector("#pvImg:not([hidden])", timeout=5000)
+        check("загрузившийся оригинал заменяет превью", phone.js("() => document.getElementById('pvImg').naturalWidth === 800 && document.getElementById('pvThumb').hidden && document.getElementById('pvStatus').hidden"))
+        def broken_large(route):
+            body = large_jpeg if "?retry=" in route.request.url else b"broken image"
+            route.fulfill(body=body, content_type="image/jpeg")
+        phone.page.route(f"{PHOTOS}/{pkeys[1]}.jpg*", broken_large)
+        # На телефоне стрелки скрыты, фото листают свайпом.
+        touch = phone.ctx.new_cdp_session(phone.page)
+        touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 285, "y": 400}]})
+        touch.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 85, "y": 400}]})
+        touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        touch.detach()
+        phone.page.wait_for_selector("#pvRetry:not([hidden])", timeout=5000)
+        check("ошибка оригинала оставляет снимок доступным в превью",
+              phone.js(f"() => !document.getElementById('pvThumb').hidden && document.getElementById('pvThumb').src.endsWith('{pkeys[1]}_s.jpg') && /не загрузилось/.test(document.getElementById('pvStatus').innerText)"))
+        phone.page.click("#pvRetry")
+        phone.page.wait_for_selector("#pvImg:not([hidden])", timeout=5000)
+        check("повтор загрузки получает оригинал", phone.js("() => document.getElementById('pvImg').naturalWidth === 800 && document.getElementById('pvStatus').hidden"))
+        phone.page.click("#photoModal .x")
+        check("крестик на телефоне возвращает в карточку бани", phone.js("() => document.getElementById('photoModal').hidden && !document.getElementById('drawer').hidden"))
+        phone.clean("просмотр фото на телефоне"); phone.close()
         g = Site(browser, url, name="guest-photos")
         g.view("map"); g.page.fill("#q", "Василевские"); g.page.wait_for_timeout(300)
         g.page.click(f'#list .item[data-id="{bath}"]'); g.page.wait_for_timeout(1500)
