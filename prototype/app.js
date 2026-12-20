@@ -1362,13 +1362,38 @@
   }
   // просмотр во весь экран: стрелки и свайп; Esc и тап мимо закрывают, как любое окно
   let pv = { list: [], i: 0 };
-  function openPhotos(list, i) { pv = { list, i }; showPhoto(); $("#photoModal").hidden = false; }
-  function showPhoto() {
+  let pvTimer;
+  function openPhotos(list, i) { pv = { list, i }; $("#photoModal").hidden = false; showPhoto(); }
+  function showPhoto(retry = false) {
     const p = pv.list[pv.i]; if (!p) return;
-    $("#pvImg").src = p.src;
+    clearTimeout(pvTimer);
+    $("#pvPhoto").style.setProperty("--pv-ratio", String(p.w && p.h ? p.w / p.h : 4 / 3));
+    const thumb = $("#pvThumb"); thumb.src = p.thumb; thumb.hidden = false;
+    const status = $("#pvStatus"), statusText = $("#pvStatusText"), retryBtn = $("#pvRetry");
+    status.hidden = false; statusText.textContent = "Загружаю большое фото…"; retryBtn.hidden = true;
+    // У каждого снимка свой запрос: запоздалый оригинал прошлого фото не должен закрыть текущее превью.
+    const full = new Image(); full.id = "pvImg"; full.alt = ""; full.hidden = true;
+    $("#pvImg").replaceWith(full);
+    const current = () => $("#pvImg") === full && !$("#photoModal").hidden;
+    full.onload = () => {
+      if (!current()) return;
+      clearTimeout(pvTimer);
+      full.hidden = false; thumb.hidden = true; status.hidden = true;
+    };
+    const slow = (text) => {
+      if (!current()) return;
+      clearTimeout(pvTimer);
+      statusText.textContent = text; retryBtn.hidden = false;
+    };
+    full.onerror = () => slow("Большое фото не загрузилось");
+    pvTimer = setTimeout(() => slow("Большое фото долго загружается"), 8000);
+    const url = new URL(p.src, location.href);
+    if (retry) url.searchParams.set("retry", Date.now());
+    full.src = url.href;
     $("#pvCap").textContent = `${pv.i + 1} / ${pv.list.length} · ${dayLabel(p.date)}`;
     $("#pvPrev").hidden = pv.i === 0; $("#pvNext").hidden = pv.i === pv.list.length - 1;
   }
+  $("#pvRetry").onclick = () => showPhoto(true);
   const stepPhoto = (step) => { const n = pv.i + step; if (n >= 0 && n < pv.list.length) { pv.i = n; showPhoto(); } };
   $("#pvPrev").onclick = () => stepPhoto(-1);
   $("#pvNext").onclick = () => stepPhoto(1);
