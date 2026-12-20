@@ -651,7 +651,15 @@ with sync_playwright() as pw:
 
         # вход кодом из бота (16.10): на компьютере — QR для телефона и код; подтвердили в боте — сайт входит сам
         s = Site(browser, url, name="code-login")
+        login_route = "**/functions/v1/tg-login?code=new"
+        s.noise = "tg-login?code=new"
+        s.page.route(login_route, lambda r: r.fulfill(status=503, json={"error": "Временный сбой"}, headers={"Access-Control-Allow-Origin": "*"}))
         s.page.click("#meBtn")
+        s.page.wait_for_selector("#loginAgain", timeout=10000)
+        check("временный сбой входа: ошибка видна и есть повтор вместо бесконечной загрузки",
+              "Временный сбой" in s.page.inner_text("#loginErr") and not s.page.locator("#loginWay .login-wait").count())
+        s.page.unroute(login_route)
+        s.page.click("#loginAgain")
         s.page.wait_for_selector("#loginQr svg", timeout=8000)
         code = s.js("() => document.querySelector('.login-code').innerText.replace('-', '')")
         check("окно входа на компьютере: QR-код и код для бота со ссылкой на него",
@@ -1189,6 +1197,23 @@ with sync_playwright() as pw:
         check("поход — Лехи, внёс Витёк, Витька в компании нет", who == "Леха/Леха", who)
         s.view("feed"); s.page.click('#feedFilter button[data-f="pending"]'); s.page.wait_for_timeout(500)
         check("в ленте у такого похода — «внёс Витёк»", s.js(f"() => (document.querySelector('[data-ok=\"{fv}\"]')?.closest('.post')?.innerText || '').includes('внёс Витёк')"))
+        small = Site(browser, url, sess=vitek, mobile=True, name="ux-320-commission")
+        small.page.set_viewport_size({"width": 320, "height": 650})
+        small.view("feed"); small.page.click('#feedFilter button[data-f="pending"]')
+        small.page.wait_for_selector(f'[data-ok="{fv}"]', timeout=8000)
+        check("320 px: все кнопки решения заявки помещаются и не меньше 44 px по высоте",
+              small.js(f"""() => {{ const p = document.querySelector('[data-ok="{fv}"]').closest('.post'), r = p.getBoundingClientRect();
+                return r.right <= innerWidth && [...p.querySelectorAll('.post-actions .btn')].every(b => {{ const a = b.getBoundingClientRect(); return a.left >= r.left && a.right <= r.right && a.height >= 44; }}); }}"""))
+        small.page.click(f'[data-edit="{fv}"]'); small.page.wait_for_selector("#editModal:not([hidden])")
+        check("320 px: правка заявки не прокручивается по горизонтали", small.js("() => { const sh = document.querySelector('#editModal .sheet'); return sh.scrollWidth <= sh.clientWidth + 1; }"))
+        small.page.click("#editModal [data-close]")
+        small.view("dir")
+        check("320 px: фильтры справочника без горизонтального переполнения", small.js("() => { const w = document.querySelector('#view-dir .wrap'); return w.scrollWidth <= w.clientWidth + 1; }"))
+        small.page.fill("#dirQ", "нет такой бани 987654321")
+        check("пустой справочник: сообщение, скрытая таблица и сброс фильтров", small.js("() => !document.getElementById('dirEmpty').hidden && document.getElementById('dirTable').closest('.tablecard').hidden"))
+        small.page.click("#dirClear")
+        check("сброс возвращает бани", small.js("() => document.getElementById('dirEmpty').hidden && document.querySelectorAll('#dirTable tbody tr').length > 0"))
+        small.clean("узкий экран Комиссии"); small.close()
         sql(f"delete from visits where id = {fv}")
         # 18.10: фильтр Комиссии — бани с примерной точкой и без точки, чтобы пройтись и поправить
         s.view("map"); s.page.fill("#q", ""); s.page.select_option("#fPrec", "rough"); s.page.wait_for_timeout(600)
@@ -1480,6 +1505,10 @@ with sync_playwright() as pw:
         s.page.wait_for_selector("#rateBody .rate-done", timeout=8000)
         check("без ключа и без входа — «открой ссылку из бота»", s.js("() => /ссылку «⭐ Оценить»/.test(document.getElementById('rateBody').innerText)"))
         s.close()
+        s = Site(browser, url + f"rate.html?b={rtb}", name="rate-bath-noauth", mobile=True)
+        s.page.wait_for_selector("#rateBody .rate-done", timeout=8000)
+        check("гость со страницы оценки возвращается именно к нужной бане", s.js(f"() => document.querySelector('#rateBody a')?.getAttribute('href') === './#bath={rtb}'"))
+        s.close()
         s = Site(browser, url + f"rate.html?t={tok}", name="rate", mobile=True)
         s.ctx.set_default_timeout(10000)
         s.page.set_viewport_size({"width": 390, "height": 700})
@@ -1679,10 +1708,13 @@ with sync_playwright() as pw:
         check("типы без «Все»: нажал «Общественные» — только они, ещё раз — снова все",
               pub and s.js("() => !document.querySelector('#fType [aria-pressed=true]') && [...document.querySelectorAll('#list .item .dot')].some((d) => !d.classList.contains('t-public'))"))
         s.page.click("#filtBtn"); s.page.wait_for_selector("#filtModal:not([hidden])", timeout=3000)
+        s.page.keyboard.press("Shift+Tab")
+        check("фокус с клавиатуры не уходит из открытых фильтров", s.js("() => document.getElementById('filtModal').contains(document.activeElement)"))
         check("кнопка в поиске открывает шторку фильтров: сезон кнопками, страна, «Все» и участник",
               s.js("() => ['fSeasonSeg', 'fCountry', 'fPlayer', 'fWhoAll'].every((id) => document.getElementById(id).closest('#filtModal') && document.getElementById(id).offsetParent)"))
         s.no_clip("шторка фильтров на телефоне", "#filtModal .sheet")
         s.page.click('#fSeasonSeg [data-v="2026"]'); s.page.click("#filtShow")
+        check("после закрытия фильтров фокус вернулся на кнопку", s.js("() => document.activeElement.id === 'filtBtn'"))
         check("…выбрал «Были в 2026» — шторка закрылась, на кнопке фильтров «1»",
               s.js("() => document.getElementById('filtModal').hidden && document.getElementById('filtN').textContent === '1' && !document.getElementById('filtN').hidden"))
         s.page.click("#filtBtn"); s.page.click("#filtReset"); s.page.click("#filtShow")
@@ -1701,6 +1733,14 @@ with sync_playwright() as pw:
         check("участник на телефоне: аватарка видна (не белая точка)",
               s.js("() => { const a = document.querySelector('#meBtn .ava'); return !!a && a.getBoundingClientRect().width >= 24; }"))
         all_views(s, "участник на телефоне", mobile=True)
+        s.view("table"); s.page.click('#tMode [data-m="season"]'); s.page.set_viewport_size({"width": 320, "height": 650})
+        s.page.click(".table-explain summary")
+        check("320 px: расшифровка столбцов открывается по тапу, таблица прокручивается отдельно", s.js("() => { const w = document.querySelector('#view-table .wrap'); return document.querySelector('.table-explain').open && document.getElementById('tableColsHelp').innerText.includes('Ультрауникальные') && w.scrollWidth <= w.clientWidth + 1; }"))
+        s.page.click(".table-explain summary")
+        sort = s.page.locator('#standings th[data-k="total"] button')
+        sort.focus(); sort.press("Enter")
+        check("сортировка доступна с клавиатуры, состояние и фокус сохраняются", s.js("() => document.activeElement.closest('th')?.dataset.k === 'total' && document.activeElement.closest('th').getAttribute('aria-sort') === 'ascending'"))
+        sort.press("Enter")
         # 07.11 (отзыв из ОУД): с клавиатурой строка поиска бани уезжала под подсказки и за «Отправить» — не видно, что набираешь
         s.page.set_viewport_size({"width": 375, "height": 520})   # экран с открытой клавиатурой
         s.page.click("#addVisitBtn"); s.page.wait_for_function("() => !document.getElementById('visitModal').hidden", timeout=5000)
@@ -1779,6 +1819,10 @@ with sync_playwright() as pw:
               s.js("""() => { const b = [...document.querySelectorAll('#vDurs .durs-seg button')], r = document.querySelector('#vDurs .durs-row');
                 return b.length === 4 && b.every((x) => x.getBoundingClientRect().height >= 36) && r.getBoundingClientRect().height < 60; }"""))
         s.no_clip("телефон: своя длительность у попутчика", "#visitModal")
+        s.page.fill("#vBathQ", "Василевские"); s.page.click(f'#vSuggest button[data-id="{bath}"]')
+        s.page.click('#vComp button[aria-pressed="false"]'); s.page.wait_for_timeout(200)
+        check("большая компания: расчёт доступен по прокрутке, видны кнопка и очки автора", s.js("""() => { const r = document.getElementById('vSubmit').getBoundingClientRect();
+          return document.querySelectorAll('#calc .t-who').length >= 3 && getComputedStyle(document.querySelector('.visit-side')).display === 'contents' && r.top >= 0 && r.bottom <= innerHeight && document.getElementById('vSubmit').textContent.includes('+'); }"""))
         s.close()
 
         # 18.10: решения Комиссии с прошлого захода — один раз при входе на сайт
@@ -2038,6 +2082,10 @@ with sync_playwright() as pw:
         r1vis = s.js("() => [...document.querySelectorAll('#cupRounds .br-col[data-round=\"1\"] .br-vis')].map((x) => x.innerText).join('|')")
         check("идёт тур 2 — у тура 1 в сетке остались «Походы тура», раскрываются без выбора тура (30.11)",
               br["on"] == 2 and "Тест-Кубок-Тур1" in r1vis, r1vis)
+        s.page.click('#cupRoundPick [data-round="1"]')
+        check("выбор тура: доступные кнопки, будущие туры выключены, выбранный тур проскроллен",
+              s.js("() => { const pick = document.getElementById('cupRoundPick'), col = document.querySelector('#cupRounds .br-col.on'); return pick.querySelector('[aria-pressed=true]').dataset.round === '1' && pick.querySelectorAll('button:disabled').length === 3 && col.dataset.round === '1'; }"))
+        s.page.click('#cupRoundPick [data-round="2"]')
         s.page.click('#cupRounds [data-round="1"] .br-title')
         check("история: в туре 1 у каждого — куда пошёл; принятие можно отменить",
               s.js("() => document.querySelectorAll('#cupRounds .br-col.on .br-fate').length") == 18

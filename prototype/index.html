@@ -193,7 +193,7 @@
         <div class="kpis" id="kpis"></div>
       </div>
       <div class="filters">
-        <label class="searchbox"><svg class="ic"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Название, город или регион" autocomplete="off" aria-label="Поиск бани"><button type="button" class="filt-btn" id="filtBtn" aria-label="Фильтры: страна, участник, сезон" aria-haspopup="dialog"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><b class="filt-n" id="filtN" hidden></b></button></label>
+        <div class="searchbox"><svg class="ic"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Баня, город, регион" autocomplete="off" aria-label="Поиск бани"><button type="button" class="filt-btn" id="filtBtn" aria-label="Фильтры: страна, участник, сезон" aria-haspopup="dialog"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><b class="filt-n" id="filtN" hidden></b></button></div>
         <div class="chips types" id="fType" role="group" aria-label="Тип бани">
           <button data-t="public" aria-pressed="false"><i class="dot t-public"><svg aria-hidden="true"><use href="#bt-public"/></svg></i>Общественные</button>
           <!-- УУ (05.11) — места Радара, где лига ещё не была; вторыми, после общественных: тоже общественные, только новые -->
@@ -291,13 +291,15 @@
       </div>
       <!-- сезон (24.11): прошлые — из архива season_archive; без архива (витрина) выбора нет -->
       <select class="sel season-pick" id="tSeasonPick" aria-label="Сезон" hidden></select>
-      <div class="seg tmode" id="tMode" role="tablist" aria-label="Зачёт">
+      <div class="seg tmode" id="tMode" role="group" aria-label="Зачёт">
         <button type="button" data-m="season" aria-pressed="true">Общий зачёт</button>
         <button type="button" data-m="week" aria-pressed="false">Недельный зачёт</button>
         <button type="button" data-m="cup" aria-pressed="false" hidden>Кубок</button>
       </div>
       <div id="tSeason">
         <div class="podium" id="podium"></div>
+        <details class="table-explain"><summary>Столбцы и сортировка</summary><dl id="tableColsHelp"></dl></details>
+        <p class="table-swipe">Листай таблицу вправо, чтобы увидеть все показатели.</p>
         <div class="tablecard"><div class="tablewrap"><table id="standings"></table></div></div>
         <div class="cupnote"><i></i>Первые 16 проходят в Кубок ЕБЛ. Плюс wild-card: чемпионы и обладатели Кубков прошлых лет и одно место у Комиссии.</div>
       </div>
@@ -324,10 +326,11 @@
       <!-- Четвёртый кубок ЕБЛ (22.11; с 24.11 — режим «Таблицы», а не отдельный раздел): команды тура и их очки, см. docs/cup.md -->
       <div id="view-cup" class="tcup" hidden>
         <div class="tcup-head"><div><div class="eyebrow">Четвёртый кубок ЕБЛ</div><h2 class="h2" id="cupTitle">Кубок</h2></div><div class="timer" id="cupTimer"></div></div>
+        <div class="cup-round-pick" id="cupRoundPick" role="group" aria-label="Тур Кубка"></div>
         <div class="bracket-wrap cup-bracket" id="cupRounds"></div>
         <div id="cupNext" hidden></div>
         <div id="cupBanner"></div>
-        <p class="cup-note">В зачёт кубка — общественные бани и термы, которые отметила Комиссия: поход, общественная, уникальная (первый раз с начала кубка), ультрауникальная, долгая и встреча команды — по очку; компания — как в чемпионате. Для подтверждения долгой через 2,5 часа ответь в чате на свой пост ещё одним сообщением из бани (лучше фото).</p>
+        <p class="cup-note">В зачёт кубка — общественные бани и термы, которые отметила Комиссия: поход, общественная, уникальная (первый раз с начала кубка), ультрауникальная, долгая и встреча команды — по очку; компания — как в чемпионате. С 4-го тура долгая считается на доверии, после решения Комиссии.</p>
       </div>
     </div>
   </section>
@@ -442,7 +445,8 @@
           <option value="who:-1">Больше участников</option>
         </select>
       </div>
-      <p class="note" id="dirCount"></p>
+      <p class="note" id="dirCount" role="status"></p>
+      <div class="empty" id="dirEmpty" hidden><b>Ничего не нашлось</b><p>Попробуй изменить поиск или фильтры.</p><button type="button" class="btn" id="dirClear">Сбросить фильтры</button></div>
       <div class="tablecard"><div class="tablewrap"><table id="dirTable" class="dir-table"></table></div></div>
       <button type="button" class="btn" id="dirMore" hidden>Показать ещё</button>
       </div>
@@ -491,7 +495,7 @@
         <p><b>Неделя</b> заканчивается в воскресенье в 22:59 МСК. Написал в группу позже — поход уйдёт в следующую неделю.</p>
         <p><b>Одна баня в сутки.</b> Повторный поход в ту же баню в тот же день не засчитывается. Портал такие походы подсвечивает, а решает Комиссия: часто баню отмечают за прошлый день, и повтор оказывается мнимым.</p>
         <p><b>Разные бани</b> — разные здания или разряды с отдельным входом и билетом. Помещения одного аквапарка, фитнеса или отеля и срубы одной частной бани — одна баня.</p>
-        <p><b>Долгий поход</b> — на доверии: отметил «Долгая» — +1 всем в походе, без фото и отметок. На время кубка (посты с 23 ноября по 26 декабря) — только после подтверждения: не раньше чем через 2,5 часа после поста (и не позже 8) ответь на сообщение о походе — свой пост или карточку бота — любым сообщением, бот подтвердит сам. Кто-то ушёл раньше или остался дольше — на сайте «У кого-то было по-другому?» у компании. Ошибся — поправит Комиссия.</p>
+        <p><b>Долгий поход</b> — на доверии: отметил «Долгая» — +1 всем в походе, без фото и отметок. В первых трёх турах Кубка (с 23 ноября 00:00 до 13 декабря 23:00 МСК) действовало подтверждение долгой ответом на пост спустя 2,5 часа. С 4-го тура снова на доверии: можно уточнить длительность в течение 8 часов после захода. Кто-то ушёл раньше или остался дольше — на сайте «У кого-то было по-другому?» у компании. Ошибся — поправит Комиссия.</p>
         <p><b>Итог</b> — сумма очков за все недели. При равенстве выше тот, у кого больше бань. Сезон — с 1 января по 31 декабря 2026, неполные недели в начале и конце года разыгрываются как обычные.</p>
         <p><b>Споры</b> решает Комиссия ЕБЛ — она же засчитывает походы. Таблицу считает портал, до W39 её вела Комиссия вручную.</p>
         <p><b>Кубок.</b> Первые 16 мест на старт Кубка проходят в Кубок. Wild-card у чемпионов прошлых лет (Филипп Лысенко, Дмитрий Радомский, Денис Мамонтов), обладателей Кубков (Ахмед Саидалиев, Дмитрий Радомский, команда Евгения Иванова и Дениса Киреева) и одно место у Комиссии.</p>
@@ -506,7 +510,7 @@
         <div class="pl-row"><span>Общественная баня<small>всегда вместе с походом</small></span><i></i><b>+1</b></div>
         <div class="pl-row"><span>Уникальная<small>первый раз в этой бане с начала кубка</small></span><i></i><b>+1</b></div>
         <div class="pl-row"><span>Ультрауникальная<small>никто из лиги не был в ней с 2023 года</small></span><i></i><b>+1</b></div>
-        <div class="pl-row"><span>Долгий поход<small>после подтверждения — ответ на сообщение о походе через 2,5 часа</small></span><i></i><b>+1</b></div>
+        <div class="pl-row"><span>Долгий поход<small>на доверии с 4-го тура, после решения Комиссии</small></span><i></i><b>+1</b></div>
         <div class="pl-row"><span>Встреча команды<small>двое и больше из команды в одной бане в одни сутки — каждому</small></span><i></i><b>+1</b></div>
       </div>
       <p class="note">Компания — как в чемпионате: 3–5 человек в бане в одни сутки — +1, 6–8 — +2, 9 и больше — +3; а если среди них двое и больше из одной команды — им сверху ещё +1 за встречу команды. Регионов, стран и очков за места недели в кубке нет. Чемпионат идёт как шёл: каждый поход считается и там, и в кубке.</p>
@@ -531,7 +535,7 @@
 
       <h2 class="h2">Мелкий шрифт</h2>
       <div class="fine">
-        <p><b>Долгая баня</b> — отметь «Долгая» в карточке похода, как обычно. Для подтверждения не раньше чем через 2,5 часа после поста (и не позже 8) ответь на сообщение о походе — свой пост или карточку бота — любым сообщением: бот подтвердит долгую сам. До подтверждения +1 не идёт ни в кубок, ни в чемпионат.</p>
+        <p><b>Долгая баня</b> — отметь «Долгая» в карточке похода, как обычно. С 4-го тура (13 декабря 23:00 МСК) +1 идёт в Кубок и чемпионат после решения Комиссии. Длительность можно уточнить в течение 8 часов после захода. В первых трёх турах действовало подтверждение ответом на пост спустя 2,5 часа.</p>
         <p><b>Какие бани в зачёте</b> (п. 22). В кубке считаются общественные бани — 2 очка за каждую: поход и общественная. Общественная — это вход по отдельному банному или термальному билету именно этого заведения и возможность принять больше половины процедур в обнажённом виде; билет на спорт или в аквапарк банным не считается. Термальные комплексы, включая немецкие, под это подходят: на портале они записаны хуитнесами, поэтому Комиссия ставит такой бане отметку «в зачёт кубка». В чемпионате её тип и очки не меняются. Спорный случай решает Комиссия.</p>
         <p><b>Отмечайся день в день</b>, до 23:00 МСК. Фото из бани не обязательны, но за злоупотребление Комиссия вправе назначить команде пивное взыскание.</p>
         <p><b>Споры</b> решает Комиссия ЕБЛ.</p>
@@ -552,7 +556,7 @@
         <div class="field">
           <label for="vBathQ" class="v-lab" id="vBathLab">Где парился</label>
           <div id="vBathPicked" hidden></div>
-          <label class="searchbox big" id="vBathBox"><svg class="ic"><use href="#i-search"/></svg><input id="vBathQ" type="search" placeholder="Сандуны, Екатеринбург, onsen…" autocomplete="off"></label>
+          <label class="searchbox big" id="vBathBox"><svg class="ic"><use href="#i-search"/></svg><input id="vBathQ" type="search" aria-label="Название бани" placeholder="Сандуны, Екатеринбург, onsen…" autocomplete="off"></label>
           <div class="suggest" id="vSuggest" hidden></div>
         </div>
 
@@ -635,7 +639,7 @@
           </div>
 
           <div class="field v-photos-row" id="vPhotosField">
-            <label class="photo-pick v-ph-add" aria-label="Добавить фото"><input type="file" id="vPhotos" accept="image/*" multiple><svg class="ic" aria-hidden="true"><use href="#i-camplus"/></svg></label>
+            <label class="photo-pick v-ph-add" aria-label="Добавить фото"><input type="file" id="vPhotos" aria-label="Добавить фото" accept="image/*" multiple><svg class="ic" aria-hidden="true"><use href="#i-camplus"/></svg></label>
             <span class="v-ph-list" id="vPhotosPrev"></span>
             <span class="hint" id="vPhotosState">до 10 фото, видят участники лиги</span>
           </div>
@@ -662,7 +666,7 @@
 
 <!-- модалка: вход и профиль -->
 <div class="modal" id="loginModal" hidden>
-  <div class="sheet sheet-narrow" role="dialog" aria-modal="true">
+  <div class="sheet sheet-narrow" role="dialog" aria-modal="true" aria-label="Вход и профиль">
     <button class="x" data-close aria-label="Закрыть"><svg class="ic"><use href="#i-close"/></svg></button>
     <div class="login" id="loginBody"></div>
   </div>
@@ -676,6 +680,7 @@
 <!-- «Ещё» на телефоне (02.11): разделы, которым не хватило места в нижнем меню -->
 <div class="modal" id="moreModal" hidden>
   <div class="sheet sheet-narrow more-sheet" role="dialog" aria-modal="true" aria-label="Ещё">
+    <div class="more-head"><h2>Ещё</h2><button class="x" data-close aria-label="Закрыть"><svg class="ic"><use href="#i-close"/></svg></button></div>
     <button class="more-it" data-go="champs"><svg class="ic"><use href="#i-banhat"/></svg><span><b>Герои</b><small>победители чемпионата и Кубка по годам</small></span></button>
     <button class="more-it" data-go="owners"><svg class="ic"><use href="#i-hat"/></svg><span><b>Хозяева</b><small>у кого какие шапки</small></span></button>
     <button class="more-it" data-go="rules"><svg class="ic"><use href="#i-doc"/></svg><span><b>Правила</b><small>как считаются очки</small></span></button>
@@ -685,7 +690,7 @@
 
 <!-- модалка: участник -->
 <div class="modal" id="playerModal" hidden>
-  <div class="sheet" role="dialog" aria-modal="true">
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Профиль участника">
     <button class="x" data-close aria-label="Закрыть"><svg class="ic"><use href="#i-close"/></svg></button>
     <div id="playerBody"></div>
   </div>
