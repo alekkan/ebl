@@ -1680,12 +1680,14 @@
     // прошлый сезон: без линии Кубка, без графика 12 недель (вместо него — «Все недели» ниже) и без столбцов, которых в его таблице не было
     const byTotal = !past && sortKey === "total" && sortDir < 0, mine = D.live ? me?.nick : null;
     const cols = past ? COLS.filter(([k]) => k in past.rows[0]) : COLS;
-    const th = (k, l, cls = "", tip = "") => `<th data-k="${k}" class="${cls} ${k === sortKey ? "on" : ""}"${tip ? ` data-tip="${esc(tip)}"` : ""}><span>${l}${k === sortKey ? (sortDir < 0 ? " ↓" : " ↑") : ""}</span></th>`;
+    const th = (k, l, cls = "", tip = "") => `<th data-k="${k}" class="${cls} ${k === sortKey ? "on" : ""}" aria-sort="${k === sortKey ? (sortDir < 0 ? "descending" : "ascending") : "none"}"${tip ? ` data-tip="${esc(tip)}"` : ""}><button type="button" class="table-sort" aria-label="Сортировать: ${esc(tip || (k === "place" ? "место" : l))}"><span>${l}${k === sortKey ? (sortDir < 0 ? " ↓" : " ↑") : ""}</span></button></th>`;
+    $("#tableColsHelp").innerHTML = [["#", "Место в чемпионате"], ["Шапка", "Победы в неделях"], ["Очки", "Сумма очков за сезон"], ...cols.map(([, label, tip]) => [label, tip])]
+      .map(([label, tip]) => `<dt>${label}</dt><dd>${tip}</dd>`).join("") + '<dt>Сортировка</dt><dd>Нажми на заголовок, чтобы отсортировать. Повторно — в обратном порядке.</dd>';
     $("#standings").innerHTML = `
       <thead><tr>${th("place", "#")}<th class="l">Участник</th>${th("crowns", `<svg class="hat-ic" aria-hidden="true"><use href="#i-banhat"/></svg>`, "crown-col", "Победы в неделях")}${th("total", "Очки")}${cols.map(([k, l, t]) => th(k, l, "st", t)).join("")}${past ? "" : '<th class="l st">12 недель</th>'}</tr></thead>
       <tbody>${rows.map((s, i) => `<tr data-player="${esc(s.name)}" class="${s.place <= 3 ? "top3" : ""}${byTotal && s.place > 16 ? " below" : ""}${s.name === mine ? " me" : ""}">
         <td class="pos">${s.place}${moveMark(s.move)}</td>
-        <td class="l who-cell"><span>${ava(s.name, "sm")}<span class="who-t"><b>${esc(s.name)}</b>${s.name === mine ? '<i class="me-tag">это ты</i>' : ""}</span></span></td>
+        <td class="l who-cell"><span>${ava(s.name, "sm")}<button type="button" class="table-name who-t"><b>${esc(s.name)}</b>${s.name === mine ? '<i class="me-tag">это ты</i>' : ""}</button></span></td>
         <td class="crowns" title="${s.crowns ? `Выиграл ${s.crowns} ${plural(s.crowns, "неделю", "недели", "недель")}` : past ? "Без побед в неделях" : "Пока без побед в неделях"}">${s.crowns ? `<svg class="hat-ic" aria-hidden="true"><use href="#i-banhat"/></svg><b>${s.crowns}</b>` : ""}</td>
         <td class="pts">${fmt(s.total)}</td>
         ${cols.map(([k]) => `<td class="st">${s[k] ?? 0}</td>`).join("")}
@@ -1740,7 +1742,7 @@
       <thead><tr><th>#</th><th class="l">Участник</th><th>Бань</th><th>${live ? "Будет<span class=\"wide-only\"> за место</span>" : "За место"}</th></tr></thead>
       <tbody>${rows.map((r) => `<tr data-player="${esc(r.name)}" class="${r.place <= 3 ? "top3 p" + r.place : ""}">
         <td class="pos">${r.place <= 3 ? ["🥇", "🥈", "🥉"][r.place - 1] : r.place}</td>
-        <td class="l who-cell"><span>${ava(r.name, "sm")}${esc(r.name)}</span></td>
+        <td class="l who-cell"><span>${ava(r.name, "sm")}<button class="table-name" type="button">${esc(r.name)}</button></span></td>
         <td class="pts">${r.baths}</td>
         <td class="wk-pts">${r.pts ? "+" + fmt(r.pts) : "—"}</td></tr>`).join("")}</tbody>`
       : `<tbody><tr><td class="l" style="padding:22px">${live ? "На этой неделе пока никто не парился. Самое время." : "На этой неделе никто не парился — неделя не разыгрывалась."}</td></tr></tbody>`;
@@ -1860,7 +1862,12 @@
 
   $("#standings").addEventListener("click", (e) => {
     const th = e.target.closest("th[data-k]");
-    if (th) { const k = th.dataset.k; sortDir = k === sortKey ? -sortDir : k === "place" ? 1 : -1; sortKey = k; renderTable(); return; }
+    if (th) {
+      const k = th.dataset.k, focused = th.contains(document.activeElement);
+      sortDir = k === sortKey ? -sortDir : k === "place" ? 1 : -1; sortKey = k; renderTable();
+      if (focused) $(`#standings th[data-k="${k}"] button`)?.focus({ preventScroll: true });
+      return;
+    }
     const tr = e.target.closest("tr[data-player]"); if (tr) openPlayer(tr.dataset.player, past?.season);
   });
   $("#podium").addEventListener("click", (e) => { const n = e.target.closest("[data-player]"); if (n) openPlayer(n.dataset.player, past?.season); });
@@ -2296,7 +2303,8 @@
     $("#vPhotosField").hidden = !D.live; $("#vPhotosState").textContent = PHOTOS_HINT;
     renderComp(); renderPicked(); calc();
     $("#visitModal").hidden = false;
-    if (!picked) setTimeout(() => $("#vBathQ").focus(), 50);
+    $("#visitModal .sheet").scrollTop = 0;
+    if (!picked && !phone.matches) setTimeout(() => { if (!$("#visitModal").hidden) $("#vBathQ").focus(); }, 50);
   }
   // на телефоне наведения нет: по нажатию сначала бросок ковша и хлопок пара, потом форма — иначе шторка
   // формы сразу закрывает кнопку и анимации не видно. На компьютере её уже показало наведение — форма сразу.
@@ -2322,7 +2330,7 @@
     photoUrls = files.slice(0, 10).map((f) => URL.createObjectURL(f));
     $("#vPhotosPrev").innerHTML = photoUrls.map((u) => `<img src="${u}" alt="">`).join("");
     const n = files.length;
-    $("#vPhotosState").textContent = n ? (n > 10 ? "возьмём первые 10" : "загрузятся после отправки") : PHOTOS_HINT;
+    $("#vPhotosState").textContent = n ? (n > 10 ? "возьмём первые 10" : `${n} фото · загрузятся после отправки`) : PHOTOS_HINT;
   }
   $("#vPhotos").addEventListener("change", () => photoPrev([...$("#vPhotos").files]));
   function setDur(m) {
@@ -2624,6 +2632,8 @@
     const warn = (r.lines || []).filter((l) => !l[1] && !/^Ультра/.test(l[0])).map((l) => `<div class="t-warn">${esc(l[0])}</div>`).join("");
     $("#calc").innerHTML = r.empty ? `<div class="t-empty">${esc(r.empty)}</div>`
       : warn + peopleRows(r).map((x, i) => rowHtml(x, i ? "" : "tTotal")).join("");
+    $(".visit-side").classList.toggle("many", $("#calc").querySelectorAll(".t-who").length > 2);
+    if (!vf.dataset.busy) $("#vSubmit span").textContent = r.total ? `Отправить в Комиссию · +${r.total}` : "Отправить в Комиссию";
     if (!r.empty) countUp($("#tTotal"), lastTotal, r.total);
     lastTotal = r.total;
     $("#vSubmit").disabled = !r.total;
@@ -2691,7 +2701,7 @@
     } catch (err) {
       toast("Поход не сохранился: " + err.message);
     } finally {
-      delete vf.dataset.busy; $("#vSubmit span").textContent = "Отправить в Комиссию";
+      delete vf.dataset.busy; $("#vSubmit span").textContent = lastTotal ? `Отправить в Комиссию · +${lastTotal}` : "Отправить в Комиссию";
     }
   });
   // после отправки (03.11, макет): «С лёгким паром!», талон по людям и — пока помнишь — оценить баню
@@ -2768,6 +2778,7 @@
     renderFeed();
   });
   function renderFeed() {
+    $("#feedFilter").hidden = !member;
     if (!member) {
       $("#feed").innerHTML = `<div class="empty">${markSvg()}<b>Лента — для участников лиги</b><p>${me ? "Выбери свой ник из таблицы — Комиссия подтвердит, и лента откроется." : "Войди через Telegram тем же аккаунтом, что в группе."}</p><button class="cta" id="emptyLogin">${icon("check")}<span>${me ? "Кто ты в таблице?" : "Войти через Telegram"}</span></button></div>`;
       $("#emptyLogin").onclick = () => (me ? openClaim() : openLogin());
@@ -3014,6 +3025,9 @@
     const live = played.find((r) => now >= Date.parse(r.starts_at) && now < Date.parse(r.ends_at));
     if (!played.some((r) => r.n === cupRound)) cupRound = (live || (now < Date.parse(played[0].starts_at) ? played[0] : played[played.length - 1])).n;
     const round = played.find((r) => r.n === cupRound);
+    const pick = $("#cupRoundPick"), focusedRound = pick.contains(document.activeElement) ? document.activeElement.dataset.round : null;
+    pick.innerHTML = cup.rounds.map((r) => `<button type="button" data-round="${r.n}" aria-pressed="${r.n === cupRound}"${played.some((p) => p.n === r.n) ? "" : " disabled"}>${r.n === cup.rounds.length ? "Финал" : `Тур ${r.n}`}</button>`).join("");
+    if (focusedRound) $(`[data-round="${focusedRound}"]`, pick)?.focus({ preventScroll: true });
     const history = cup.history || [], hist = history.find((h) => h.round === cupRound);
     const day = (iso, shift = 0) => new Date(Date.parse(iso) - shift).toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "Europe/Moscow" });
     const left = (ms) => { const d = Math.floor(ms / 864e5), h = Math.floor((ms % 864e5) / 36e5), m = Math.floor((ms % 36e5) / 6e4); return d ? `${d} д ${h} ч` : h ? `${h} ч ${m} мин` : `${m} мин`; };
@@ -3123,6 +3137,10 @@
     const isCup = b.dataset.rules === "cup";
     $("#rulesChamp").hidden = isCup; $("#rulesCup").hidden = !isCup;
     for (const x of b.parentNode.children) x.setAttribute("aria-pressed", String(x === b));
+  });
+  $("#cupRoundPick").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-round]"); if (!b || b.disabled) return;
+    cupRound = +b.dataset.round; cupShown = null; renderCup();
   });
   $("#cupRounds").addEventListener("click", (e) => {
     const more = e.target.closest("[data-more]")?.dataset.more;
@@ -3277,11 +3295,33 @@
   // ---------- общее ----------
   $$("[data-close]").forEach((b) => b.addEventListener("click", () => (b.closest(".modal").hidden = true)));
   // открылось окно — шаг в истории, чтобы «Назад» закрыл его, а не ушёл с сайта
-  const modalSeen = new MutationObserver((ms) => ms.forEach((m) => {
-    const el = m.target;
-    if (el.hidden || m.oldValue === null) return;   // закрылось или уже было открыто
-    if (!steps.slice(1, depth + 1).some((s) => s.type === "modal" && s.id === el.id && stepLive(s))) pushStep({ type: "modal", id: el.id });
-  }));
+  const modalOpeners = new Map();
+  const activeModal = () => $$(".modal:not([hidden])").at(-1);
+  const focusable = (el) => $$("button, a[href], input, select, textarea, [tabindex]", el)
+    .filter((x) => !x.disabled && x.tabIndex >= 0 && x.getClientRects().length && getComputedStyle(x).visibility !== "hidden");
+  const modalSeen = new MutationObserver((ms) => {
+    let restore;
+    for (const m of ms) {
+      const el = m.target;
+      if (el.hidden) { restore = modalOpeners.get(el) || restore; modalOpeners.delete(el); continue; }
+      if (m.oldValue === null) continue;
+      modalOpeners.set(el, document.activeElement);
+      if (!steps.slice(1, depth + 1).some((s) => s.type === "modal" && s.id === el.id && stepLive(s))) pushStep({ type: "modal", id: el.id });
+    }
+    const top = activeModal();
+    if (top && !top.contains(document.activeElement)) {
+      const target = restore && top.contains(restore) ? restore : $("[data-close]", top) || focusable(top)[0];
+      target?.focus({ preventScroll: true });
+    } else if (!top && restore?.isConnected && restore.getClientRects().length) restore.focus({ preventScroll: true });
+  });
+  document.addEventListener("keydown", (e) => {
+    const top = activeModal();
+    if (e.key !== "Tab" || !top) return;
+    const items = focusable(top), first = items[0], last = items.at(-1), active = document.activeElement;
+    if (!top.contains(active) || (e.shiftKey ? active === first : active === last)) {
+      e.preventDefault(); (e.shiftKey ? last : first)?.focus();
+    }
+  });
   $$(".modal[id]").forEach((el) => modalSeen.observe(el, { attributes: true, attributeFilter: ["hidden"], attributeOldValue: true }));
   // формы (поход, правка заявки) не закрываем случайным тапом мимо и Esc — иначе вписанное пропадает; закрывает крестик
   const FORMS = ["visitModal", "editModal"];
@@ -3346,7 +3386,18 @@
     const alive = () => run === loginRun && !$("#loginModal").hidden && way.isConnected;
     let c = renewed ? null : savedCode();
     if (!c) {
-      try { c = await D.loginCode(); } catch (err) { if (alive()) $("#loginErr").textContent = "Не получилось начать вход: " + err.message; return; }
+      try { c = await D.loginCode(); } catch (err) {
+        if (alive()) {
+          $("#loginErr").textContent = "Не получилось начать вход: " + err.message;
+          way.innerHTML = `<p class="lead">${LOGIN_LEAD}</p><button class="btn" type="button" id="loginAgain">Попробовать ещё раз</button>`;
+          $("#loginAgain").onclick = () => {
+            $("#loginErr").textContent = "";
+            way.innerHTML = `<p class="lead">${LOGIN_LEAD}</p><p class="login-wait"><i aria-hidden="true"></i>Готовлю вход…</p>`;
+            codeLogin(++loginRun, 1);
+          };
+        }
+        return;
+      }
       saveCode(c);
     }
     if (!alive()) return;
@@ -3605,6 +3656,8 @@
       .filter((b) => !q || lowerE(b.search).includes(q) || dirWho(b).some(([n]) => lowerE(n).includes(q)))
       .sort((a, b) => { const x = k(a), y = k(b); return (typeof x === "string" ? x.localeCompare(y, "ru") : x - y) * dirSort.dir || b.nAll - a.nAll; });
     $("#dirCount").textContent = `${rows.length} ${plural(rows.length, "баня", "бани", "бань")}`;
+    $("#dirEmpty").hidden = !!rows.length;
+    $("#dirTable").closest(".tablecard").hidden = !rows.length;
     const head = DIR_COLS.map(([key, label, cls]) => `<th class="${cls || ""}" aria-sort="${dirSort.key === key ? (dirSort.dir > 0 ? "ascending" : "descending") : "none"}">`
       + `<button type="button" class="dir-sort" data-sort="${key}">${label}<span class="arr">${dirSort.key === key ? (dirSort.dir > 0 ? "↑" : "↓") : ""}</span></button></th>`).join("");
     $("#dirTable").innerHTML = `<thead><tr>${head}</tr></thead><tbody>`
@@ -3625,6 +3678,11 @@
   }
   if (canModerate && D.live) $('.nav [data-view="dir"]').hidden = false;
   const dirReset = () => { dirLimit = DIR_PAGE; renderDir(); };
+  $("#dirClear").onclick = () => {
+    $("#dirQ").value = ""; $("#dirCountry").value = ""; $("#dirNoRegion").checked = false;
+    for (const id of ["#dirType", "#dirSeason"]) $$(`${id} button`).forEach((b, i) => b.setAttribute("aria-pressed", String(i === 0)));
+    dirReset(); $("#dirQ").focus();
+  };
   $("#dirQ").addEventListener("input", dirReset);
   $("#dirCountry").addEventListener("change", dirReset);
   $("#dirNoRegion").addEventListener("change", dirReset);
@@ -3665,6 +3723,7 @@
   // Решает Комиссия: «Завести в лигу» (тип можно выбрать), «Перенести точку» нашей бани сюда, «Скрыть» с причиной — она же
   // метка для следующего прогона. Без её решения на карту лиги ничего не попадает. Устроено как карта с выдачей: вкладки
   // по смыслу решения, список слева и карта справа (на телефоне — сверху), наведение на место подсвечивает точку.
+  let radarLoading = false;
   let radar = null, radarTab = null, radarQ = "", radarRegion = "", radarFitKey = "";
   const radarOpen = new Set();                 // раскрытые «Подробнее»
   let radarAsk = null;                          // { id, act: "add" | "match" | "hide" } — строка подтверждения на месте кнопок
@@ -3855,8 +3914,15 @@
   }
   function renderRadar() {
     if (!radar) {
+      if (radarLoading) return;
+      radarLoading = true;
+      $("#radarSide").hidden = true;
+      $("#radarList").innerHTML = '<li class="radar-empty" role="status">Загрузка…</li>';
       D.radar().then((rows) => { radar = rows; renderRadar(); })
-        .catch((err) => { $("#radarList").innerHTML = `<li class="hint">Радар не загрузился: ${esc(err.message)}</li>`; });
+        .catch((err) => {
+          $("#radarList").innerHTML = `<li class="radar-empty">Радар не загрузился: ${esc(err.message)} <button type="button" class="btn" id="radarRetry">Повторить</button></li>`;
+          $("#radarRetry").onclick = renderRadar;
+        }).finally(() => { radarLoading = false; });
       return;
     }
     const q = lowerE(radarQ.trim());
@@ -3877,7 +3943,8 @@
     const rows = (by[radarTab] || []).sort((a, b) => (b.public_index ?? -1) - (a.public_index ?? -1));
     $("#radarList").innerHTML = rows.length ? rows.map(radarCard).join("")
       : `<li class="radar-empty">${radarTab === "done" ? "Пока ничего не решено." : q || radarRegion ? "Ничего не нашлось — попробуй убрать фильтр." : "Здесь всё разобрано. Новые места появятся после следующего прогона."}</li>`;
-    radarMapRender(rows);
+    $("#radarSide").hidden = !rows.some((p) => p.lat != null);
+    if (!$("#radarSide").hidden) radarMapRender(rows);
   }
   function setDirMode(mode) {
     radarMode = mode;
@@ -3983,6 +4050,7 @@
   // записана у нас (тип, регион, походы, кто был) и что нашли (название, адрес, точка, ссылки, факты) с индексом уверенности.
   // «Принять» — найденная точка становится точной (нашу точную рядом не двигаем), «Оставить нашу», «Отклонить» с причиной.
   // Уверенные — пачкой. Регион Комиссии не меняем: расхождение показываем отдельной вкладкой.
+  let catLoading = false;
   let cat = null, catTab = null, catQ = "", catRegion = "", catFitKey = "", catAsk = null, catPin = null;
   const catOpen = new Set();
   // похоже на общественную, а у нас — хуитнес, частная или без типа (обратный ход 20.10)
@@ -4175,8 +4243,15 @@
   };
   function renderCat() {
     if (!cat) {
+      if (catLoading) return;
+      catLoading = true;
+      $("#catSide").hidden = true;
+      $("#catList").innerHTML = '<li class="radar-empty" role="status">Загрузка…</li>';
       D.catalog().then((rows) => { cat = rows; renderCat(); })
-        .catch((err) => { $("#catList").innerHTML = `<li class="hint">Сверка не загрузилась: ${esc(err.message)}</li>`; });
+        .catch((err) => {
+          $("#catList").innerHTML = `<li class="radar-empty">Сверка не загрузилась: ${esc(err.message)} <button type="button" class="btn" id="catRetry">Повторить</button></li>`;
+          $("#catRetry").onclick = renderCat;
+        }).finally(() => { catLoading = false; });
       return;
     }
     const regions = [...new Set(cat.map((p) => byId.get(p.bath_id)).filter(Boolean).map((b) => b.region || b.country).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru"));
@@ -4201,7 +4276,8 @@
       : `<span>${batch.length} ${plural(batch.length, "баня ждёт", "бани ждут", "бань ждут")} решения${catQ || catRegion ? " (с учётом фильтра)" : ""}</span><button type="button" class="btn solid sm" data-cat="batch">Принять все ${batch.length}</button>`;
     $("#catList").innerHTML = rows.length ? rows.map(catCard).join("")
       : `<li class="radar-empty">${catTab === "done" ? "Пока ничего не решено." : catQ || catRegion ? "Ничего не нашлось — попробуй убрать фильтр." : "Здесь всё разобрано."}</li>`;
-    catMapRender(rows);
+    $("#catSide").hidden = !rows.some((p) => p.lat != null || catRaw(byId.get(p.bath_id)));
+    if (!$("#catSide").hidden) catMapRender(rows);
   }
   $("#catTabs").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-tab]"); if (!b) return;
