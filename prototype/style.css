@@ -1614,6 +1614,10 @@ path.rd-link { stroke: var(--t-spa); fill: none; opacity: .8; }
 .d-meta .t { padding: 0; }
 
 .d-fb .review { position: relative; }
+.d-fb .rv-author { border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.d-fb .rv-author-name { font-weight: 700; text-align: left; }
+.d-fb .rv-author-avatar { display: grid; place-items: center; align-self: start; width: 44px; height: 44px; margin: -6px; }
+@media (hover: hover) { .d-fb .rv-author-name:hover { color: var(--oak); text-decoration: underline; } }
 .d-fb .review[hidden] { display: none; }
 .d-fb .review.mine { margin: -8px -10px 0; padding: 8px 10px 10px; border-radius: 14px; background: var(--panel-2); }
 .d-fb .rv-me { margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: var(--oak-soft); color: var(--oak); font-size: 11px; font-weight: 600; vertical-align: 1px; }

@@ -1176,9 +1176,11 @@
       return acts.length ? `<button type="button" class="rv-more" data-rvmenu aria-haspopup="menu" aria-expanded="false" aria-label="Действия с ${it.mine ? "моей оценкой" : "отзывом"}">${icon("dots")}</button>
         <div class="rv-menu" role="menu" hidden>${acts.join("")}</div>` : '<span class="rv-more" aria-hidden="true"></span>';   // пустое место под «⋯» — даты в ленте встают в одну колонку
     };
+    const authorLink = (it, content, cls) => players.includes(it.author)
+      ? `<button type="button" class="rv-author ${cls}" data-rv-player="${esc(it.author)}" aria-label="Профиль: ${esc(it.author)}">${content}</button>` : content;
     return `<h3 class="d-big">Отзывы и оценки${items.length ? ` · ${items.length}` : ""}</h3>
-      <div class="reviews">${items.length ? items.map((it, i) => `<div class="review${it.mine ? " mine" : ""}" ${i >= FB_SHOW ? "hidden" : ""}>${ava(it.author)}<div>
-        <div class="rh"><b>${esc(it.author)}${it.mine ? '<span class="rv-me">ты</span>' : ""}${it.sample ? '<span class="sample">пример</span>' : ""}</b>${it.score != null ? score(it.score) : it.rate ? score(it.rate) : ""}${it.held ? '<small class="hint">после проверки</small>' : it.at ? `<small class="hint">${dayLabel(mskIso(it.at))}</small>` : ""}${menu(it)}</div>
+      <div class="reviews">${items.length ? items.map((it, i) => `<div class="review${it.mine ? " mine" : ""}" ${i >= FB_SHOW ? "hidden" : ""}>${authorLink(it, ava(it.author), "rv-author-avatar")}<div>
+        <div class="rh"><b>${authorLink(it, esc(it.author), "rv-author-name")}${it.mine ? '<span class="rv-me">ты</span>' : ""}${it.sample ? '<span class="sample">пример</span>' : ""}</b>${it.score != null ? score(it.score) : it.rate ? score(it.rate) : ""}${it.held ? '<small class="hint">после проверки</small>' : it.at ? `<small class="hint">${dayLabel(mskIso(it.at))}</small>` : ""}${menu(it)}</div>
         ${it.text ? `<p>${esc(it.text)}</p>` : '<p class="hint rv-none">оценка без отзыва</p>'}
       </div></div>`).join("") : `<p class="hint" style="margin:0">Пока никто не оценил${been ? " — оцени первым" : ""}.</p>`}</div>
       ${items.length > FB_SHOW ? `<button type="button" class="rv-all" id="rvAll">Показать все ${items.length}</button>` : ""}
@@ -1195,7 +1197,11 @@
     $$("[data-rvmenu]", box).forEach((b) => (b.onclick = (e) => {
       e.stopPropagation(); const m = b.nextElementSibling, open = m.hidden; closeAll(); m.hidden = !open; b.setAttribute("aria-expanded", String(open));
     }));
-    box.addEventListener("click", (e) => { if (!e.target.closest(".rv-menu")) closeAll(); });
+    box.onclick = (e) => {
+      if (!e.target.closest(".rv-menu")) closeAll();
+      const author = e.target.closest("[data-rv-player]");
+      if (author) openPlayer(author.dataset.rvPlayer);
+    };
     $$("[data-rvdel]", box).forEach((x) => (x.onclick = async () => {
       if (!confirm("Удалить отзыв? Оценка останется.")) return;
       try { await D.deleteReview(id, +x.dataset.rvdel); reviews[id] = (reviews[id] || []).filter((r) => r.id !== +x.dataset.rvdel); toast("Отзыв удалён"); openBath(id); }
