@@ -867,7 +867,12 @@ with sync_playwright() as pw:
             body = large_jpeg if "?retry=" in route.request.url else b"broken image"
             route.fulfill(body=body, content_type="image/jpeg")
         phone.page.route(f"{PHOTOS}/{pkeys[1]}.jpg*", broken_large)
-        phone.page.click("#pvNext")
+        # На телефоне стрелки скрыты, фото листают свайпом.
+        touch = phone.ctx.new_cdp_session(phone.page)
+        touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 285, "y": 400}]})
+        touch.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 85, "y": 400}]})
+        touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        touch.detach()
         phone.page.wait_for_selector("#pvRetry:not([hidden])", timeout=5000)
         check("ошибка оригинала оставляет снимок доступным в превью",
               phone.js(f"() => !document.getElementById('pvThumb').hidden && document.getElementById('pvThumb').src.endsWith('{pkeys[1]}_s.jpg') && /не загрузилось/.test(document.getElementById('pvStatus').innerText)"))
