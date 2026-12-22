@@ -3082,7 +3082,9 @@
           + (open && vis.some((v) => v.nick === n) ? `<div class="br-vis">${vis.filter((v) => v.nick === n).map(visitRow).join("")}</div>` : "")).join("")}
         ${vis.length ? `<button type="button" class="br-more" data-more="${key}" aria-expanded="${!!open}">${open ? "Скрыть походы" : `Походы тура · ${vis.length}`}</button>` : ""}</div>`;
       };
-      const groups = PATHS.map(([k, name]) => [name, list.filter((t) => t.path === k)]).filter(([, l]) => l.length);
+      // финал — один общий список по очкам: команда с пути ебланов не должна стоять под чемпионами только из-за пути (22.12)
+      const groups = r.n === cup.rounds.length ? (list.length ? [["", list]] : [])
+        : PATHS.map(([k, name]) => [name, list.filter((t) => t.path === k)]).filter(([, l]) => l.length);
       return `<div class="br-col${on ? " on" : ""}${list.length ? "" : " wait"}" ${list.length ? `data-round="${r.n}"` : ""}>
         <div class="br-title">${r.n === cup.rounds.length ? "Финал" : `Тур ${r.n}`}${isLive ? " <em>идёт</em>" : ""}</div>
         <div class="br-body">${groups.map(([name, l]) => `<div class="br-part">${groups.length > 1 || rest ? `<div class="br-path">${name}</div>` : ""}${l.map(team).join("")}</div>`).join("")
