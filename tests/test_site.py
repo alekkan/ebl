@@ -1962,6 +1962,24 @@ with sync_playwright() as pw:
               s.js("() => !document.getElementById('playerModal').hidden && document.querySelector('#playerBody h2').innerText") == who, who)
         s.js("() => (document.getElementById('playerModal').hidden = true)")
         s.clean("Кубок у гостя"); s.close()
+        # 22.12: в финале команда с пути ебланов с большими очками стояла под командой с пути чемпионов
+        def cup_final(route):
+            if route.request.method != "GET":
+                return route.continue_()
+            response = route.fetch()
+            data = response.json()
+            cup = data["cup"]
+            cup["teams"] += [{"id": -1, "round": 5, "num": 1, "path": "champions", "players": ["Ден", "Арс", "Фил"]},
+                             {"id": -2, "round": 5, "num": 2, "path": "losers", "players": ["Шурик", "Витёк", "Леха"]}]
+            cup["points"] += [{"round": 5, "nick": "Ден", "total": 3, "baths": 1}, {"round": 5, "nick": "Шурик", "total": 7, "baths": 2}]
+            route.fulfill(response=response, json=data)
+        s = Site(browser, url, name="cup-final", route=("**/rest/v1/rpc/boot_public*", cup_final))
+        s.view("cup")
+        final = s.js("""() => { const c = document.querySelector('#cupRounds .br-col[data-round="5"]');
+            return c ? { teams: [...c.querySelectorAll('.br-t')].map((t) => t.querySelector('.br-thead span').innerText), paths: c.querySelectorAll('.br-path').length } : null; }""")
+        check("финал — один список по очкам: команда с пути ебланов (7) выше команды с пути чемпионов (3), без заголовков путей",
+              final == {"teams": ["1 · Команда 2", "2 · Команда 1"], "paths": 0}, final)
+        s.clean("Финал кубка"); s.close()
         s = Site(browser, url, mobile=True, name="cup-phone")
         s.view("cup")
         s.no_clip("Кубок на телефоне", "#view-cup"); s.nav_free("Кубок на телефоне")
