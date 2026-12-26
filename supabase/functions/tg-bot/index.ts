@@ -63,6 +63,27 @@ const poll = (chat: number, p: Any) => tg("sendPoll", {
 // мини-приложение бота — BotFather → Bot Settings → Configure Mini App → ebl.su)
 const appButton = (chat: number, p: Any) => send(chat, esc(p?.text ?? "Был в бане? Отметь поход 👇"),
   [[{ text: String(p?.label ?? "Отметить поход"), url: `https://t.me/${BOT}?startapp=${encodeURIComponent(String(p?.start ?? "visit"))}` }]]);
+// Ролик для общего чата не публикуем по ссылке: передаём сам файл из закрытого бакета.
+async function leagueVideo(chat: number, p: Any) {
+  if (chat !== Number(await setting("league_chat")) || chat >= 0) return { ok: false, description: "не чат лиги" };
+  if (typeof p?.file !== "string" || !/^[a-zA-Z0-9_-]{1,100}\.mp4$/.test(p.file) ||
+      typeof p.caption !== "string" || p.caption.length > 1024) return { ok: false, description: "проверь файл и подпись" };
+  const me = await tg("getMe", {});
+  if (!me.ok || me.result?.username?.toLowerCase() !== BOT) return { ok: false, description: "бот не подтверждён" };
+  try {
+    const { data } = await sb.storage.from("bot-videos").download(p.file);
+    if (!data?.size || data.type !== "video/mp4") return { ok: false, description: "нет видео в хранилище" };
+    const form = new FormData();
+    form.set("chat_id", String(chat));
+    form.set("video", data, p.file);
+    form.set("caption", p.caption);
+    form.set("supports_streaming", "true");
+    const res = await fetch(`${TELEGRAM_API}/bot${TOKEN}/sendVideo`, { method: "POST", body: form });
+    return await res.json();
+  } catch {
+    return { ok: false, description: "нет ответа при отправке видео — проверь чат" };
+  }
+}
 const answer = (id: string, text?: string, alert = false) => tg("answerCallbackQuery", { callback_query_id: id, text, show_alert: alert });
 const postLink = (chat: Any, msg: number) =>
   chat.username ? `https://t.me/${chat.username}/${msg}` : String(chat.id).startsWith("-100") ? `https://t.me/c/${String(chat.id).slice(4)}/${msg}` : null;
@@ -2398,7 +2419,7 @@ Deno.serve(async (req) => {
     return new Response(JSON.stringify({ refreshed: n }), { headers: { "Content-Type": "application/json" } });
   }
   // действия по просьбе владельца из bot_actions (пишет только service_role): поменять реакцию на сообщении, прислать опрос
-  // или сообщение с кнопкой мини-приложения
+  // или сообщение с кнопкой мини-приложения, опубликовать видео
   if (url.searchParams.get("actions")) {
     const { data: rows } = await sb.from("bot_actions").select("*").neq("kind", "reply_to_visit").is("done_at", null).order("id").limit(20);
     for (const a of rows ?? []) {
@@ -2409,6 +2430,7 @@ Deno.serve(async (req) => {
       const r = a.kind === "react" ? await react(a.chat_id, a.message_id, a.emoji)
         : a.kind === "poll" ? await poll(a.chat_id, a.payload)
         : a.kind === "button" ? await appButton(a.chat_id, a.payload)
+        : a.kind === "video" ? await leagueVideo(a.chat_id, a.payload)
         : { ok: false, description: "неизвестное действие" };
       await sb.from("bot_actions").update({ result: r.ok ? "ok" : String(r.description ?? "нет ответа").slice(0, 200),
         ...(a.kind !== "react" && r.ok ? { message_id: r.result?.message_id } : {}) }).eq("id", a.id);
