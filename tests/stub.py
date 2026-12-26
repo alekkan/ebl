@@ -112,7 +112,7 @@ class Telegram:
             # 911 — закрыл личку боту: написать первым бот не может (так тесты проверяют запасной путь в чат)
             if method == "sendMessage" and chat == 911:
                 return 403, {"ok": False, "error_code": 403, "description": "Forbidden: bot can't initiate conversation with a user"}
-            if method in ("sendMessage", "sendPhoto", "sendLocation", "sendDocument", "sendPoll", "copyMessage", "forwardMessage"):
+            if method in ("sendMessage", "sendPhoto", "sendVideo", "sendLocation", "sendDocument", "sendPoll", "copyMessage", "forwardMessage"):
                 self._next += 1
                 return 200, {"ok": True, "result": {"message_id": self._next, "date": int(time.time()), "chat": {"id": chat},
                                                    "text": params.get("text") or params.get("caption") or ""}}
@@ -207,8 +207,10 @@ def start(token):
                 msg = BytesParser(policy=email_policy).parsebytes(b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + raw)
                 for part in msg.iter_parts():
                     name = part.get_param("name", header="content-disposition")
-                    if name and not part.get_filename():
-                        out[name] = part.get_content()
+                    if name == "video" and part.get_filename():
+                        out[name] = part.get_payload(decode=True)
+                    elif name and not part.get_filename():
+                        out[name] = part.get_payload(decode=True).decode("utf-8")
             return out
 
         def route(self):

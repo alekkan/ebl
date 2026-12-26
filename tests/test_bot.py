@@ -1265,6 +1265,31 @@ check("запись в bot_actions — бот присылает сообщен�
       and sql(f"select message_id is not null from bot_actions where id = {bid}") == "t", buttons())
 check("гость в bot_actions не пишет", req("POST", "/rest/v1/bot_actions", {"kind": "react", "chat_id": 1, "message_id": 1})[0] in (401, 403))
 
+from local import _status
+clip = b"\x00\x00\x00\x18ftypmp42" + bytes(range(256))
+clip_url = API + "/storage/v1/object/bot-videos/test.mp4"
+service = _status["SERVICE_ROLE_KEY"]
+upload = urllib.request.Request(clip_url, data=clip, headers={"apikey": service, "Authorization": "Bearer " + service,
+                                "Content-Type": "video/mp4", "x-upsert": "true"})
+with urllib.request.urlopen(upload) as response:
+    check("видео загружено в закрытый бакет", response.status in (200, 201))
+check("гость не может скачать видео", req("GET", "/storage/v1/object/public/bot-videos/test.mp4")[0] in (400, 403, 404))
+seen = len(TELEGRAM.calls)
+def video_action(chat, file):
+    return sql(f"""insert into bot_actions (kind, chat_id, payload) values ('video', {chat},
+      '{{"file": "{file}", "caption": "🏆 Чемпионы!"}}') returning id""").splitlines()[0]
+
+for target, file, reason in [(CHAT, "test.mp4", "не чат лиги"), (league, "../test.mp4", "проверь файл и подпись"),
+                             (league, "missing.mp4", "нет видео в хранилище")]:
+    action = video_action(target, file)
+    check(f"видео не уходит — {reason}", wait(f"select result from bot_actions where id = {action}", reason))
+action = video_action(league, "test.mp4")
+check("бот сохранил номер поста с видео", wait(f"select result from bot_actions where id = {action} and message_id is not null", "ok"))
+req("POST", "/functions/v1/tg-bot?actions=1", {})
+videos = [p for m, p in TELEGRAM.calls[seen:] if m == "sendVideo"]
+check("ровно одно видео с подписью в чат лиги", len(videos) == 1 and videos[0]["chat_id"] == str(league)
+      and videos[0]["video"] == clip and videos[0]["caption"] == "🏆 Чемпионы!" and videos[0]["supports_streaming"] == "true")
+
 seen = len(TELEGRAM.calls)
 rid = sql(f"""insert into bot_actions (kind, chat_id, payload)
               select 'reply_to_visit', {league}, jsonb_build_object('player_id', id, 'text', 'Проверка ответа')
