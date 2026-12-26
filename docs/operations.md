@@ -111,7 +111,7 @@ Telegram и сразу показывает форму похода. Работ�
 — потом закрепить сообщение руками.
 
 **Видео от бота в чат лиги** — по просьбе владельца. Подготовь MP4 с быстрым стартом до 20 МиБ.
-Загрузи в закрытый бакет под новым именем, например `supabase storage cp clip.mp4 ss:///bot-videos/clip.mp4 --remote --content-type video/mp4`.
+Загрузи в закрытый бакет под новым именем, например `supabase storage cp clip.mp4 ss:///bot-videos/clip.mp4 --remote --experimental --content-type video/mp4`.
 В `bot_actions` укажи `kind = 'video'`, номер из `settings.league_chat` и `payload` вида
 `{"file":"clip.mp4","caption":"Поздравляем!"}` (до 1024 символов). Проверь `result`, `message_id` и чат.
 При обрыве связи не дублируй отправку, пока не проверишь чат.
