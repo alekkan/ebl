@@ -178,15 +178,23 @@ async function renderPng(week: number, data: Awaited<ReturnType<typeof weekData>
 }
 let wasmReady: Promise<void> | null = null;
 
-function caption(week: number, data: Awaited<ReturnType<typeof weekData>>) {
-  const medal = ["🥇", "🥈", "🥉"];
+// подпись (27.12, текст утвердил Женёк В): хвала создателю лиги, а итоги — мелким курсивом в P.S. (места дальше 3-го — на картинке)
+const THANKS = "Ещё одна неделя пара и веников прошла под мудрым руководством нашего идейного вдохновителя, создателя и отца лиги. " +
+  "Пока мы парились, он думал о нас: без него мы были бы просто мужиками в простынях. " +
+  "Ты — наше солнце, обогревшее нас и озарившее своими лучами в грязноте нашей. Ты дал нам таблицу, регламент и смысл воскресных вечеров. " +
+  "Твой пар — самый лёгкий, твой веник — самый мудрый, твоё слово — закон для Комиссии. Пока ты с нами, ни одна баня не остынет. " +
+  "Спасибо тебе, отец родной, что ты у нас есть ☀️🙏";
+// «А и Б», «А, Б и В»; больше трёх на одном месте — «А и ещё 4», чтобы подпись влезла в 1024 знака
+const who = (n: string[]) => n.length > 3 ? `${n[0]} и ещё ${n.length - 1}` : n.length > 1 ? `${n.slice(0, -1).join(", ")} и ${n[n.length - 1]}` : n[0];
+function caption(_week: number, data: Awaited<ReturnType<typeof weekData>>) {
   const groups = [...new Set(data.rows.map((r) => r.place))].map((pl) => data.rows.filter((r) => r.place === pl));
-  const top = groups.slice(0, 3).map((g, i) => `${medal[i]} <b>${esc(g.map((r) => r.nick).join(", "))}</b> — ${baths(g[0].baths)}${g.length > 1 ? " у каждого" : ""}, +${fmt(g[0].pts)}`);
-  const rest = restLines(groups.slice(3).flat()).slice(0, 6).map((l) => l.names ? `${l.head}: ${esc(l.names)}` : esc(l.head));
-  const leader = groups[0]?.length === 1 ? groups[0][0] : null;
-  return [`🏆 <b>Итоги недели W${week}</b> · ${esc(data.dates)}`, "", ...top, ...(rest.length ? ["", ...rest] : []), "",
-    `За неделю — ${data.total} ${plural(data.total, "поход", "похода", "походов")} от ${data.rows.length} ${plural(data.rows.length, "участника", "участников", "участников")}.`,
-    leader ? `Поздравляем, ${esc(leader.nick)}! 👑` : groups[0] ? `Поздравляем лидеров недели! 👑` : "", `Таблица: ${SITE}#table`].filter((x) => x !== null).join("\n").slice(0, 1024);
+  // «Ник — 4 бани (+10)», дальше просто числом: «Ник — 3 (+7)», «Ник1 и Ник2 — по 2 (+5)»
+  const top = groups.slice(0, 3).map((g, i) => {
+    const n = g[0].baths, cnt = i === 0 ? `${n} ${plural(n, g.length > 1 ? "бане" : "баня", "бани", "бань")}` : String(n);
+    return `${esc(who(g.map((r) => r.nick)))} — ${g.length > 1 ? "по " : ""}${cnt} (+${fmt(g[0].pts)})`;
+  });
+  const ps = top.length ? `а, да, итоги: ${top.join(", ")}; всего ${data.total} ${plural(data.total, "поход", "похода", "походов")}.` : "а, да, итоги: бань за неделю не было.";
+  return [`🏆 <b>Итоги недели чемпионата ЕБЛ им. Канаева</b> · ${esc(data.dates)}`, "", THANKS, "", `<i>P.S. ${ps}</i> ${SITE}#table`].join("\n");
 }
 
 async function sendPhoto(chat: number, png: Uint8Array, text: string) {
