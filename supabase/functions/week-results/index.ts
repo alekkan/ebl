@@ -14,7 +14,7 @@
 // Тот же вызов pg_cron объявляет и кубок: старт первого тура и итоги туров, принятые Комиссией.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { initWasm, Resvg } from "npm:@resvg/resvg-wasm@2.6.2";
-import { msk, placePoints, weekOf } from "../_shared/scoring.js";
+import { closedWeeks, msk, placePoints, weekDates, weekOf } from "../_shared/scoring.js";
 import { GOLOS400, GOLOS700, UNBOUNDED700 } from "../_shared/fonts.ts";
 import { HAT } from "./hat.ts";
 import { cupAsks, cupPosts } from "./cup.ts";
@@ -28,7 +28,12 @@ const WASM = `${NPM_CDN}/@resvg/resvg-wasm@2.6.2/index_bg.wasm`;   // верси
 // deno-lint-ignore no-explicit-any
 type Any = any;
 
-const setting = async (key: string) => (await sb.from("settings").select("value").eq("key", key).maybeSingle()).data?.value ?? null;
+const setting = async (key: string) => {
+  const { data, error } = await sb.from("settings").select("value").eq("key", key).maybeSingle();
+  if (error) throw error;
+  if (key === "season" && !data?.value) throw new Error("Не задан сезон");
+  return data?.value ?? null;
+};
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 const fmt = (n: number) => (Math.round(n * 10) / 10).toLocaleString("ru-RU");
 const plural = (n: number, a: string, b: string, c: string) => { const m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 12 || h > 14) ? b : c; };
@@ -38,10 +43,16 @@ const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { sta
 // ---------- данные недели ----------
 type Row = { nick: string; baths: number; pts: number; place: string; photo: string | null };
 async function weekData(season: number, week: number) {
-  const [{ data: st }, { data: ps }] = await Promise.all([
-    sb.from("standings").select("nick, week_baths, week_pts"),
+  const active = Number(await setting("season"));
+  if (season > active) throw new Error("Сезон ещё не переключился");
+  const archived = season < active;
+  const [scores, { data: ps }] = await Promise.all([
+    archived ? sb.from("season_archive").select("standings").eq("season", season).single()
+      : sb.from("standings").select("nick, week_baths, week_pts"),
     sb.from("players").select("nick, photo_url"),
   ]);
+  if (scores.error) throw scores.error;
+  const st = archived ? (scores.data as Any).standings : scores.data;
   const photo = new Map((ps ?? []).map((p: Any) => [p.nick, p.photo_url]));
   const raw = (st ?? []).map((s: Any) => [s.nick, +(s.week_baths?.[String(week)] ?? 0), s.week_pts?.[String(week)]] as [string, number, number | undefined])
     .filter((r) => r[1] > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ru"));
@@ -55,9 +66,7 @@ async function weekData(season: number, week: number) {
     i = j + 1;
   }
   // даты недели: W1 — с 1 января, дальше пн–вс
-  const jan1 = new Date(Date.UTC(season, 0, 1)), firstMon = new Date(jan1);
-  firstMon.setUTCDate(1 + ((8 - jan1.getUTCDay()) % 7));
-  const from = week === 1 ? jan1 : new Date(firstMon.getTime() + (week - 2) * 7 * 864e5), to = new Date(week === 1 ? firstMon.getTime() - 864e5 : from.getTime() + 6 * 864e5);
+  const [from, to] = weekDates(season, week);
   const d = (x: Date, m = true) => x.toLocaleDateString("ru-RU", { day: "numeric", ...(m ? { month: "long" } : {}), timeZone: "UTC" });
   const dates = from.getUTCMonth() === to.getUTCMonth() ? `${d(from, false)}–${d(to)}` : `${d(from)} – ${d(to)}`;
   return { rows, dates, total: raw.reduce((a, r) => a + r[1], 0) };
@@ -65,13 +74,14 @@ async function weekData(season: number, week: number) {
 
 // что по неделе ещё не решено Комиссией: походы на проверке и новые бани на согласовании
 async function pendingFor(season: number, week: number) {
-  const inWeek = (t: string | number | Date) => weekOf(new Date(t), season) === week;
-  const [{ data: pv }, { data: pb }] = await Promise.all([
-    sb.from("visits").select("id, posted_at").eq("status", "pending"),
-    sb.from("baths").select("id, visits(posted_at, status)").eq("status", "pending"),
+  const inWeek = (v: Any) => msk(v.entered_at).getUTCFullYear() === season && weekOf(v.posted_at, season) === week;
+  const [{ data: pv, error: ev }, { data: pb, error: eb }] = await Promise.all([
+    sb.from("visits").select("id, posted_at, entered_at").eq("status", "pending"),
+    sb.from("baths").select("id, visits(posted_at, entered_at, status)").eq("status", "pending"),
   ]);
-  const visits = (pv ?? []).filter((v: Any) => inWeek(v.posted_at)).length;
-  const bathsN = (pb ?? []).filter((b: Any) => (b.visits ?? []).some((v: Any) => v.status !== "rejected" && inWeek(v.posted_at))).length;
+  if (ev || eb) throw ev || eb;
+  const visits = (pv ?? []).filter((v: Any) => inWeek(v)).length;
+  const bathsN = (pb ?? []).filter((b: Any) => (b.visits ?? []).some((v: Any) => v.status !== "rejected" && inWeek(v))).length;
   return { visits, baths: bathsN, total: visits + bathsN };
 }
 
@@ -205,23 +215,38 @@ async function sendPhoto(chat: number, png: Uint8Array, text: string) {
 }
 
 // ---------- когда постить ----------
+async function refreshScores() {
+  const response = await fetch(`${BASE}/functions/v1/recompute`, { method: "POST" });
+  if (!response.ok || !(await response.json()).ok) throw new Error("Не удалось пересчитать неделю");
+}
+
 async function autoPost() {
-  const season = Number(await setting("season")) || 2026, cutover = Number(await setting("cutover_week")) || 1, chat = Number(await setting("league_chat")) || 0;
-  const now = new Date(), m = msk(now), dow = m.getUTCDay();
-  // окно: с 23:00 воскресенья (неделя уже закрыта) до конца среды
-  const inWindow = (dow === 0 && m.getUTCHours() >= 23) || dow === 1 || dow === 2 || dow === 3;
-  const week = weekOf(now, season) - 1;
-  if (!inWindow || week < cutover || !chat) return { skipped: "не время" };
+  const now = new Date(), year = msk(now).getUTCFullYear();
+  // Тот же cron каждые пять минут: первый вызов в 00:00 МСК, повтор при сбое.
+  const changed = year > Number(await setting("season"));
+  if (changed) await refreshScores();
+  const chat = Number(await setting("league_chat"));
+  if (!chat) return { skipped: "нет чата" };
+  const reports = [];
+  for (const [season, week] of closedWeeks(now)) {
+    if (season === year && week < Number(await setting("cutover_week"))) continue;
+    reports.push(await postWeek(season, week, chat, changed));
+  }
+  return reports.length > 1 ? { reports } : reports[0] ?? { skipped: "не время" };
+}
+
+async function postWeek(season: number, week: number, chat: number, refreshed: boolean) {
   const { data: done } = await sb.from("week_posts").select("week").eq("season", season).eq("week", week).maybeSingle();
   if (done) return { skipped: "уже запощено", week };
   const waiting = await pendingFor(season, week);
   if (waiting.total) return { week, waiting };
+  if (!refreshed) await refreshScores();
+  const data = await weekData(season, week);
+  const png = data.rows.length ? await renderPng(week, data) : null;
   // забираем неделю себе вставкой: параллельный вызов второй пост не сделает; не отправилось — отдаём обратно
   const { data: claim } = await sb.from("week_posts").insert({ season, week, chat_id: chat }).select("week").maybeSingle();
   if (!claim) return { skipped: "уже запощено", week };
-  await fetch(`${BASE}/functions/v1/recompute`, { method: "POST" }).catch(() => null);   // очки за места закрытой недели
-  const data = await weekData(season, week);
-  const r = data.rows.length ? await sendPhoto(chat, await renderPng(week, data), caption(week, data)) : { ok: true, skipped: "за неделю бань не было — неделя не разыгрывается (п. 8)" };
+  const r = png ? await sendPhoto(chat, png, caption(week, data)) : { ok: true, skipped: "за неделю бань не было — неделя не разыгрывается (п. 8)" };
   if (!r.ok) { await sb.from("week_posts").delete().eq("season", season).eq("week", week); return { week, error: r.description ?? "не отправилось" }; }
   await sb.from("week_posts").update({ message_id: r.result?.message_id ?? null }).eq("season", season).eq("week", week);
   return { week, posted: true };

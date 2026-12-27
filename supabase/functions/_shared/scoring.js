@@ -8,17 +8,33 @@ export const PLACE_PTS = [15, 12, 10, 8, 6, 4, 2, 1];
 export const msk = (d) => new Date(new Date(d).getTime() + 3 * 3600e3);
 export const dayKey = (m) => m.toISOString().slice(0, 10);
 
-// Неделя сезона по московскому времени (п. 6, 18): W1 — от 1 января до первого воскресенья,
-// дальше пн–вс; после 22:59 МСК воскресенья — уже следующая неделя.
+// Границы зачёта в МСК. Неделю закрываем в воскресенье в 23:00 или в полночь 1 января.
+const DAY = 864e5;
+const jan = (year) => Date.UTC(year, 0, 1);
+const secondWeek = (year) => jan(year) + (7 - (new Date(jan(year)).getUTCDay() + 6) % 7) * DAY;
+export const lastWeek = (year) => 1 + Math.ceil((jan(year + 1) - secondWeek(year)) / (7 * DAY));
+
+export function weekDates(year, w) {
+  const monday = secondWeek(year);
+  const start = w === 1 ? jan(year) : monday + (w - 2) * 7 * DAY;
+  const end = Math.min(jan(year + 1), monday + (w - 1) * 7 * DAY);
+  return [new Date(start), new Date(end - DAY)];
+}
+
 export function weekOf(date, season) {
   const m = msk(date);
-  const d = new Date(Date.UTC(m.getUTCFullYear(), m.getUTCMonth(), m.getUTCDate()));
-  if (d.getUTCDay() === 0 && (m.getUTCHours() > 22 || (m.getUTCHours() === 22 && m.getUTCMinutes() > 59))) d.setUTCDate(d.getUTCDate() + 1);
-  const jan1 = new Date(Date.UTC(season, 0, 1));
-  const firstMon = new Date(jan1);
-  firstMon.setUTCDate(1 + ((8 - jan1.getUTCDay()) % 7));
-  if (d < firstMon) return 1;
-  return Math.floor((d - firstMon) / 864e5 / 7) + (firstMon.getTime() === jan1.getTime() ? 1 : 2);
+  const w = 2 + Math.floor((m.getTime() + 3600e3 - secondWeek(season)) / (7 * DAY));
+  // Год — по заходу. Запоздалый пост не уводит декабрьский поход в январскую неделю.
+  return Math.max(1, Math.min(lastWeek(season), w));
+}
+
+export function closedWeeks(now) {
+  const m = msk(now), year = m.getUTCFullYear(), dow = m.getUTCDay(), w = weekOf(now, year);
+  const due = [];
+  // Предыдущий сезон ждёт решения по декабрьским заявкам и после закрытия W1.
+  if (year > 2026 && m.getTime() < jan(year) + 7 * DAY) due.push([year - 1, lastWeek(year - 1)]);
+  if (w > 1 && (dow === 0 ? m.getUTCHours() >= 23 : dow <= 3)) due.push([year, w - 1]);
+  return due;
 }
 
 // Очки за места с делёжкой (п. 7): rows — [[ник, число бань]] по убыванию, только с банями > 0
@@ -71,7 +87,7 @@ export function computeStandings({ season, cutoverWeek, now, baths, legacyVisits
     if (!S.has(nick)) S.set(nick, { nick, total: 0, baths: 0, u: 0, uu: 0, long: 0, k: 0, pub: 0, reg: 0, week_pts: {}, week_baths: {}, week_gain: 0 });
     return S.get(nick);
   };
-  for (const l of legacyStandings) {
+  for (const l of season === 2026 ? legacyStandings : []) {
     Object.assign(row(l.nick), {
       total: +l.total, baths: l.baths, u: l.u, uu: l.uu, long: l.long, k: l.k, pub: l.pub, reg: l.reg,
       week_pts: { ...l.week_pts }, week_baths: { ...l.week_baths }, week_gain: 0,
@@ -88,10 +104,14 @@ export function computeStandings({ season, cutoverWeek, now, baths, legacyVisits
     if (b?.country) setOf(countries, nick).add(regionKey(b.country));
   };
   for (const lv of legacyVisits) {
-    everVisited.add(lv.bath_id);
+    if (lv.year <= season) everVisited.add(lv.bath_id);
     if (lv.year === season) remember(lv.nick, lv.bath_id);
   }
 
+  // История УУ не сбрасывается в январе, личные уникальные, регионы и страны — сбрасываются.
+  for (const v of visits) {
+    if (msk(v.entered_at).getUTCFullYear() < season && v.duration_min >= 60) everVisited.add(v.bath_id);
+  }
   // журнал: только походы этого сезона начиная с cutoverWeek. Повтор бани в те же сутки (п. 5) движок сам не срезает:
   // бани часто кидают за прошлый день, и «те же сутки» по дате захода бывают мнимыми — Комиссия видит предупреждение
   // и решает сама; засчитала — очки идут (решение лиги 27.09.2026)
@@ -115,7 +135,7 @@ export function computeStandings({ season, cutoverWeek, now, baths, legacyVisits
     if (!everVisited.has(e.v.bath_id) && !ultraDay.has(e.v.bath_id)) ultraDay.set(e.v.bath_id, e.v.day);
   }
 
-  const current = weekOf(now, season);
+  const current = msk(now).getUTCFullYear() > season ? lastWeek(season) + 1 : weekOf(now, season);
   const breakdown = {};
   for (const e of entries) {
     const r = row(e.nick), b = baths.get(e.v.bath_id) || {}, lines = [];
@@ -153,4 +173,18 @@ export function computeStandings({ season, cutoverWeek, now, baths, legacyVisits
   }
   for (const r of S.values()) { r.total = Math.round(r.total * 100) / 100; r.week_gain = Math.round(r.week_gain * 100) / 100; }
   return { standings: [...S.values()], breakdown, currentWeek: current };
+}
+
+// Декабрьскую заявку могут засчитать в январе. Считаем и закрытые сезоны портала
+// из тех же походов, чтобы сохранить их разбивки в ленте и очки Кубка.
+export function computeSeasons(input) {
+  const season = msk(input.now).getUTCFullYear();
+  const archives = [], breakdown = {};
+  for (let year = 2026; year <= season; year++) {
+    const result = computeStandings({ ...input, season: year, cutoverWeek: year === 2026 ? input.cutoverWeek : 1 });
+    Object.assign(breakdown, result.breakdown);
+    if (year === season) return { ...result, season, archives, breakdown };
+    archives.push({ season: year, standings: result.standings });
+  }
+  throw new Error("Сезон портала ещё не начался");
 }

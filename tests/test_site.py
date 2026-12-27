@@ -2251,6 +2251,98 @@ with sync_playwright() as pw:
         preview.clean("предпросмотр компании и расписание на телефоне")
         preview.close()
 
+        # Тот же JS, что в recompute и week-results. Фиксируем время, не меняя часы стенда.
+        scoring = (ROOT / "supabase/functions/_shared/scoring.js").read_bytes()
+        page = browser.new_page()
+        rollover = page.evaluate("""async url => {
+          const { computeSeasons, weekOf, closedWeeks, weekDates, dayKey } = await import(url);
+          const input = {
+            cutoverWeek: 39, legacyVisits: [], baths: new Map([[1, {type:"public", region:"Москва", country:"Россия"}]]),
+            legacyStandings: [{nick:"Леха",total:100,baths:20,u:10,uu:0,long:0,k:0,pub:5,reg:2,week_pts:{},week_baths:{}}],
+            visits: [],
+          };
+          const at = now => computeSeasons({...input, now});
+          const visit = (id, entered_at, posted_at = entered_at) => input.visits.push({
+            id, bath_id:1, entered_at, posted_at, duration_min:60, players:[{nick:"Леха"}],
+          });
+          const dec = "2026-12-31T20:59:59Z", jan = "2026-12-31T21:00:00Z", sun = "2027-01-03T20:00:00Z";
+          visit(1, dec);
+          const before = at(dec), midnight = at(jan);
+          visit(2, jan);
+          const first = at("2027-01-03T19:59:59Z"), next = at(sun);
+          visit(3, dec, jan);
+          const late = at(sun);
+          return {
+            weeks:[weekOf("2026-12-27T19:59:59Z",2026),weekOf("2026-12-27T20:00:00Z",2026),
+                   before.currentWeek,midnight.currentWeek,first.currentWeek,next.currentWeek],
+            dates:[...weekDates(2026,53), ...weekDates(2027,1)].map(dayKey),
+            reports:[closedWeeks(dec),closedWeeks(jan),closedWeeks(sun)],
+            empty:midnight.standings.length, old:midnight.archives[0].standings[0],
+            first:first.standings[0], next:next.standings[0], late:late.archives[0].standings[0],
+            ids:Object.keys(late.breakdown)
+          };
+        }""", "data:text/javascript;base64," + base64.b64encode(scoring).decode())
+        page.close()
+        check("границы обеих коротких недель и два независимых отчёта",
+              rollover["weeks"] == [52, 53, 53, 1, 1, 2] and rollover["dates"] == ["2026-12-28", "2026-12-31", "2027-01-01", "2027-01-03"]
+              and rollover["reports"] == [[], [[2026, 53]], [[2026, 53], [2027, 1]]], rollover)
+        check("полные баллы за две недели, январь с нуля, УУ помнит декабрь",
+              rollover["empty"] == 0 and rollover["old"]["week_pts"] == {"53": 15} and rollover["old"]["total"] == 121
+              and rollover["first"]["total"] == 5 and rollover["first"]["uu"] == 0 and rollover["first"]["u"] == 1
+              and rollover["next"]["week_pts"] == {"1": 15} and rollover["next"]["total"] == 20, rollover)
+        check("поздняя заявка остаётся в W53, очки всех походов доступны", rollover["late"]["week_baths"] == {"53": 2}
+              and rollover["ids"] == ["1", "2", "3"], rollover)
+
+        print("Смена года на телефоне")
+        def season_boot(route):
+            if route.request.method != "GET":
+                return route.continue_()
+            res = route.fetch()
+            boot = res.json()
+            boot.update(season=2027, seasons=[2026, 2025, 2024, 2023], standings=[], week_posts=[])
+            route.fulfill(response=res, json=boot)
+
+        s = Site(browser, url, mobile=True, name="december", init="Date.now = () => Date.parse('2026-12-31T23:30:00+03:00')")
+        s.view("table")
+        s.page.click('#tMode [data-m="week"]')
+        title = s.page.inner_text("#wTitle")
+        check("W53 заканчивается в полночь, остались 30 минут", "W53" in title and "28–31 декабря" in title
+              and "30 мин" in title and "1 января в 00:00" in s.page.inner_text("#wNote"), title)
+        s.no_clip("последняя неделя декабря")
+        s.clean("декабрь")
+        s.close()
+
+        s = Site(browser, url, mobile=True, name="january", init="Date.now = () => Date.parse('2027-01-01T00:01:00+03:00')",
+                 route=("**/rest/v1/rpc/boot_public*", season_boot))
+        check("карта показывает новый сезон, предыдущий можно выбрать",
+              s.js("""() => document.querySelector('#curWeek').textContent === 'W1' && !document.querySelector('#race').innerText.includes('W0')
+                   && ['2027','2026'].every(y => document.querySelector('#fSeason option[value="'+y+'"]') && document.querySelector('#fSeasonSeg [data-v="'+y+'"]'))"""))
+        s.view("table")
+        check("новый сезон начинается с пустой таблицы", s.page.input_value("#tSeasonPick") == "2027" and not s.page.locator("#standings [data-player]").count())
+        s.page.click('#tMode [data-m="week"]')
+        title = s.page.inner_text("#wTitle")
+        check("W1 только с 1 по 3 января", "W1" in title and "1–3 января" in title and "23:00" in s.page.inner_text("#wNote"), title)
+        s.no_clip("первая неделя января")
+        archive = {"season": 2026, "standings": [{"nick": "Леха", "total": 18, "baths": 1, "week_pts": {"53": 15}, "week_baths": {"53": 1}}],
+                   "cup": [{"round": 5, "results": [
+                       {"path": "champions", "total": 5, "players": [{"nick": "Ден", "total": 5, "to": "second"}]},
+                       {"path": "losers", "total": 7, "players": [{"nick": "Фил", "total": 7, "to": "winner"}]}]}]}
+        s.page.route("**/rest/v1/season_archive*", lambda r: r.continue_() if r.request.method != "GET" else
+                     r.fulfill(json=[archive], headers={"Access-Control-Allow-Origin": "*"}))
+        s.page.select_option("#tSeasonPick", "2026")
+        s.page.wait_for_selector('#pastGrid th[data-w="53"]', timeout=5000)
+        s.page.click('#tMode [data-m="cup"]')
+        check("в архиве финал Кубка общий для обоих путей, победитель выше",
+              "Кубок 2026 — Фил" in s.page.inner_text("#tPastCup") and s.page.locator("#tPastCup .br-match").count() == 1
+              and "Фил" in s.page.locator("#tPastCup .br-team").first.inner_text())
+        s.page.select_option("#tSeasonPick", "2027")
+        s.view("rules")
+        check("текущий год и правила в архиве разделены", s.page.inner_text("#ruleYear") == "2027" and s.page.is_hidden("#rulesTabs"))
+        s.page.select_option("#rSeasonPick", "2026")
+        check("правила Кубка 2026 сохранены", s.page.inner_text("#ruleYear") == "2026" and s.page.is_visible("#rulesTabs"))
+        s.clean("смена сезона")
+        s.close()
+
         print("Режим витрины (пустой config.js)")
         s = Site(browser, url, config=SHOWCASE_CONFIG, name="showcase")
         all_views(s, "витрина")
