@@ -65,7 +65,25 @@ window.EBLData = (() => {
     { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "ebl-public" }, global: { fetch: viaBest } }) : null;
   // фото участников лежат в Storage Supabase: ссылки на *.supabase.co ведём тем же путём, что и API
   const viaApi = (u) => (u && base ? u.replace(/^https:\/\/[a-z0-9]+\.supabase\.co(?=\/storage\/)/, base) : u);
-  const YEARS_HIST = [2023, 2024, 2025];
+  // У Кубка 2026 в архиве лежат принятые Комиссией результаты туров.
+  function archiveCup(history) {
+    if (!history.length) return null;
+    const winners = history.flatMap((h) => h.results.flatMap((t) => t.players.filter((p) => p.to === "winner").map((p) => p.nick)));
+    const cols = history.map(({ round, results }) => {
+      // В финале оба пути играют в одном зачёте. Победитель уже определён Комиссией.
+      const paths = round === 5 ? [null] : [...new Set(results.map((t) => t.path))];
+      const won = (t) => t.players.some((p) => p.to === "winner");
+      const teams = round === 5 ? [...results].sort((a, b) => Number(won(b)) - Number(won(a)) || b.total - a.total) : results;
+      const parts = paths.map((path) => ({
+        title: paths.length === 1 ? "" : path === "losers" ? "Путь ебланов" : "Путь чемпионов",
+        groups: [teams.filter((t) => !path || t.path === path).map((t) => ({
+          p: t.players.map((p) => p.nick), s: t.players.map((p) => Number(p.total)), w: won(t),
+        }))],
+      }));
+      return { title: round === 5 ? "Финал" : `Тур ${round}`, parts };
+    });
+    return { winners, cols };
+  }
   const LINE_LABEL = { visit: "Поход в баню", public: "Общественная", company: "Компания", unique: "Уникальная",
     ultra: "Ультрауникальная", region: "Новый регион", country: "Новая страна", long: "Долгий поход" };
 
@@ -179,12 +197,14 @@ window.EBLData = (() => {
     // а viaBest продублирует, если шлюз задумается
     const [common, me, rows, avaCopy] = await Promise.all([bootPublic(), whoami(), journal(), avaMirror()]);
     const { baths, standings, reviews, prices, beer: beerPrices, players } = common;
+    // v26 и n26 — внутренние имена счётчиков активного сезона, в том числе в витрине.
+    const season = Number(common.season) || 2026;
     const counts = common.counts.map(([bath_id, year, nick, n]) => ({ bath_id, year, nick, n }));
     const byId = new Map(baths.map((b) => [b.id, Object.assign(b, { v26: {}, hist: {}, histBy: {}, isNew: b.status === "pending" })]));
     for (const c of counts) {
       const b = byId.get(c.bath_id); if (!b) continue;
-      if (c.year === 2026) b.v26[c.nick] = (b.v26[c.nick] || 0) + c.n;
-      else if (YEARS_HIST.includes(c.year)) {
+      if (c.year === season) b.v26[c.nick] = (b.v26[c.nick] || 0) + c.n;
+      else if (c.year >= 2023 && c.year < season) {
         b.hist[c.year] = (b.hist[c.year] || 0) + c.n;
         (b.histBy[c.year] ||= {})[c.nick] = (b.histBy[c.year][c.nick] || 0) + c.n;
       }
@@ -200,13 +220,16 @@ window.EBLData = (() => {
     const playersById = Object.fromEntries(players.map((p) => [p.id, p.nick]));
     const visits = me?.playerId ? loadVisits(rows, playersById) : [];
     return {
-      baths,
+      season, baths,
       standings: standings.map((s) => ({ name: s.nick, total: +s.total, baths: s.baths, u: s.u, uu: s.uu, long: s.long, k: s.k, pub: s.pub, reg: s.reg,
         weekPts: s.week_pts, weekBaths: s.week_baths, weekGain: +(s.week_gain ?? 0), updatedAt: s.updated_at })),
       reviews: rv, prices: pr, beerPrices: bpr, visits, players: players.map((p) => p.nick), playerIds: Object.fromEntries(players.map((p) => [p.nick, p.id])), me,
       commission: players.filter((p) => p.is_commission).map((p) => p.nick),
       cup: common.cup ? { ...common.cup, gate: common.cup.long_gate || null } : null,
-      weekPosts: (common.week_posts || []).map((w) => ({ week: w.week, at: w.posted_at })),   // итоги недель, которые бот запостил в чат — в ленту
+      weekPosts: (common.week_posts || []).map((w) => ({
+        week: w.week, at: w.posted_at, season: w.season || season,
+        rows: w.rows?.map(([name, count, pts]) => ({ name, weekBaths: { [w.week]: count }, weekPts: { [w.week]: pts } })),
+      })),   // итоги недель, которые бот запостил в чат — в ленту
       seasons: common.seasons || [],   // прошлые сезоны в архиве (24.11) — сам архив по выбору сезона, seasonArchive
       photos: Object.fromEntries(players.filter((p) => p.photo_url).map((p) => [p.nick, avaCopy[p.photo_url] || viaApi(p.photo_url)])),
     };
@@ -447,7 +470,7 @@ window.EBLData = (() => {
     async seasonArchive(season) {
       if (!live) return null;
       const r = check(await pub.from("season_archive").select("season, standings, cup, rules").eq("season", season).maybeSingle());
-      return r && { season: r.season, cup: r.cup, rules: r.rules,
+      return r && { season: r.season, cup: Array.isArray(r.cup) ? archiveCup(r.cup) : r.cup, rules: r.rules,
         // столбцов, которых в сезоне не было (долгие — до 2025, ультра и компания — в 2023), в строке нет — таблица их не рисует
         standings: r.standings.map(({ nick, total, week_pts, week_baths, ...st }) => ({ name: nick, total: +total, ...st, weekPts: week_pts || {}, weekBaths: week_baths || {} })) };
     },

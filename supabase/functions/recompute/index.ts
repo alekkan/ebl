@@ -2,7 +2,7 @@
 // Вызывается сайтом после модерации и по расписанию (закрытие недели в воскресенье в 23:00 МСК).
 // Расчёт детерминированный: повторный вызов ничего не ломает.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { computeStandings } from "../_shared/scoring.js";
+import { computeSeasons } from "../_shared/scoring.js";
 import { computeCup } from "../_shared/cup.js";
 
 const headers = {
@@ -32,6 +32,7 @@ Deno.serve(async (req) => {
   }
 
   try {
+    const started = new Date();
     const [settings, baths, legacyVisits, legacyStandings, visits] = await Promise.all([
       all("settings", "key, value", ["key"]),
       all("baths", "id, type, country, region, cup_ok", ["id"]),
@@ -42,10 +43,9 @@ Deno.serve(async (req) => {
     const cfg = Object.fromEntries(settings.map((s) => [s.key, s.value]));
     const bathMap = new Map(baths.map((b) => [b.id, b]));
     const journal = visits.map((v) => ({ ...v, players: v.visit_players.map((vp: any) => ({ nick: vp.players.nick, duration_min: vp.duration_min })) }));
-    const { standings, breakdown, currentWeek } = computeStandings({
-      season: Number(cfg.season ?? 2026),
-      cutoverWeek: Number(cfg.cutover_week ?? 40),
-      now: new Date(),
+    const { standings, breakdown, currentWeek, season, archives } = computeSeasons({
+      cutoverWeek: Number(cfg.cutover_2026 ?? cfg.cutover_week ?? 39),
+      now: started,
       baths: bathMap,
       legacyVisits,
       legacyStandings,
@@ -56,7 +56,8 @@ Deno.serve(async (req) => {
     const points = Object.entries(breakdown).flatMap(([visitId, byNick]: [string, any]) =>
       Object.entries(byNick).map(([nick, b]: [string, any]) => ({ visit_id: Number(visitId), nick, total: b.total, lines: b.lines })));
     // таблица и очки походов — одной транзакцией и по очереди с другими пересчётами (см. миграцию recompute_apply)
-    const { error } = await sb.rpc("recompute_apply", {
+    const { error } = await sb.rpc("apply_seasons", {
+      p_season: season, p_archives: archives,
       p_standings: standings.map((s) => ({ ...s, updated_at: now })), p_points: points,
     });
     if (error) throw new Error(error.message);
@@ -77,7 +78,7 @@ Deno.serve(async (req) => {
     } catch (e) {
       cup = { ok: false, error: String(e) };
     }
-    return new Response(JSON.stringify({ ok: true, players: standings.length, currentWeek, updated_at: now, cup }), { headers });
+    return new Response(JSON.stringify({ ok: true, players: standings.length, season, currentWeek, updated_at: now, cup }), { headers });
   } catch (e) {
     return new Response(JSON.stringify({ ok: false, error: String(e) }), { status: 500, headers });
   }

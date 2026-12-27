@@ -66,7 +66,7 @@ me, vit, leha = player_id("Шурик"), player_id("Витёк"), player_id("Л�
 check("аноним видит таблицу", len(req("GET", "/rest/v1/standings?select=nick")[1]) > 0)
 s, bp = req("GET", "/rest/v1/rpc/boot_public")
 check("всё общее для первого экрана — одним запросом и гостю: бани, посещения, таблица, отзывы, цены, пиво, участники, кубок, итоги недель, сезоны архива",
-      s == 200 and isinstance(bp, dict) and set(bp) == {"baths", "counts", "standings", "reviews", "prices", "beer", "players", "cup", "week_posts", "seasons"}
+      s == 200 and isinstance(bp, dict) and bp.get("season") == 2026 and set(bp) == {"season", "baths", "counts", "standings", "reviews", "prices", "beer", "players", "cup", "week_posts", "seasons"}
       and len(bp["baths"]) > 100 and len(bp["counts"]) > 100 and len(bp["standings"]) > 0 and len(bp["players"]) > 0, (s, list(bp) if isinstance(bp, dict) else bp))
 # архив сезонов (24.11): список сезонов — в первом запросе, сам сезон гость читает по запросу, писать в архив не может
 sa = req("GET", "/rest/v1/season_archive?season=eq.2025&select=season,standings,cup,rules")[1]
@@ -890,6 +890,27 @@ check("Комиссия удаляет любой", cn() == "1")
 sql(f"delete from visits where id = {cv}")
 check("удалили поход — комментарии ушли с ним", cn() == "0")
 
+# Репетиция полуночи в транзакции. Часы подменены только в этой копии функции до rollback.
+rollover = sql("""
+begin;
+do $$
+begin
+  execute replace(pg_get_functiondef('public.apply_seasons(int,jsonb,jsonb,jsonb)'::regprocedure),
+    'clock_timestamp()', 'timestamptz ''2026-12-31 21:00:00+00'' ');
+  insert into week_posts (season,week,chat_id,posted_at) values (2026,53,1,'2027-01-01 00:01+03')
+    on conflict (season,week) do update set posted_at = excluded.posted_at;
+  perform apply_seasons(2027, '[{"season":2026,"standings":[{"nick":"Леха","week_baths":{"53":1},"week_pts":{"53":15}}]}]', '[]', '[]');
+  if exists (select from standings) then raise exception 'Январская таблица не пуста'; end if;
+  perform apply_seasons(2027, '[{"season":2026,"standings":[{"nick":"Леха","week_baths":{"53":2},"week_pts":{"53":15}}]}]', '[]', '[]');
+end $$;
+select 'январь' where (boot_public()->>'season')::int = 2027
+  and (select value from settings where key='cutover_week') = '1'::jsonb
+  and (select value from settings where key='cutover_2026') = '40'::jsonb
+  and exists (select from json_array_elements(boot_public()->'week_posts') w
+              where w->>'season'='2026' and w->>'week'='53' and w->'rows'->0->>1='2' and w->>'chat_id' is null);
+rollback;
+""")
+check("полночь по Москве — январь пустой, декабрь в архиве и ленте обновляется без дубля", "январь" in rollover, rollover)
 print("Итоги недели в ленту: какие недели бот запостил — в boot_public, сама таблица закрыта")
 sql("insert into week_posts (season, week, chat_id) values (2026, 3, 1), (2025, 4, 1) on conflict do nothing")
 wp = req("GET", "/rest/v1/rpc/boot_public")[1]["week_posts"]

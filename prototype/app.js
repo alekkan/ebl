@@ -136,12 +136,24 @@
   }
   // заставка уходит плавно; тестам и ошибкам — как раньше: элемента #boot больше нет
   { const b = $("#boot"); if (b) { b.classList.add("done"); setTimeout(() => b.remove(), calm ? 0 : 260); } }
+  const SEASON = Number(data.season) || 2026;
+  const YEARS = Array.from({ length: SEASON - 2022 }, (_, i) => 2023 + i);
+  const historyYears = YEARS.slice(0, -1).reverse();
+  const cupForSeason = (c) => c?.teams?.length && Number(c.rounds?.[0]?.starts_at?.slice(0, 4)) === SEASON ? c : null;
+  $$("[data-season]").forEach((el) => el.textContent = SEASON);
+  $("#dirSeason").setAttribute("aria-label", `Походы в ${SEASON}`);
+  for (const y of YEARS.slice(4)) {
+    $("#fSeasonSeg [data-v=never]").insertAdjacentHTML("afterend", `<button type="button" data-v="${y}" aria-pressed="false">${y}</button>`);
+    $("#fSeason [value=all]").insertAdjacentHTML("afterend", `<option value="${y}">Были в ${y}</option>`);
+  }
+  $("#fSeason [value=never]").textContent = `Не были в ${SEASON}`;
+  $('option[value="n26:-1"]').textContent = `Больше походов в ${SEASON}`;
   const me = data.me;                 // null — не вошёл или витрина; me.nick === null — вошёл, но ещё не привязан к участнику
   const member = !D.live || !!me?.nick;
   const canModerate = !D.live || !!me?.isCommission;
   let visits = data.visits;
   let weekPosts = data.weekPosts || [];   // итоги недель, вышедшие в чате, — записи в ленте
-  let cup = data.cup?.teams?.length ? data.cup : null;   // кубок: туры, команды, очки (нет команд или витрина — вкладки нет)
+  let cup = cupForSeason(data.cup);   // кубок: туры, команды, очки (нет команд или витрина — вкладки нет)
   let longGate = data.cup?.gate || null;                 // срок, когда долгую подтверждает ответ участника
   const reviews = data.reviews;
   const prices = data.prices;
@@ -150,20 +162,19 @@
   const players = data.players?.length ? data.players : standings.map((s) => s.name);
   const baths = data.baths;
   const updatedAt = D.live && standings[0]?.updatedAt ? new Date(standings[0].updatedAt).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow" }) + " МСК" : null;
-  const DATA_NOTE = updatedAt ? `обновлено ${updatedAt}` : "по таблице на 25 сентября";
+  const DATA_NOTE = updatedAt ? `обновлено ${updatedAt}` : D.live ? "пока нет засчитанных бань" : "по таблице на 25 сентября";
   const byId = new Map(baths.map((b) => [b.id, b]));
   baths.forEach(hydrate);
-  // все, кто хоть раз парился в 2023–2026 (ники из таблиц прошлых сезонов)
+  // все, кто хоть раз парился с 2023 года (ники из таблиц прошлых сезонов)
   const allPlayers = [...new Set([...players, ...baths.flatMap((b) => Object.values(b.histBy || {}).flatMap((y) => Object.keys(y)))])];
-  const YEARS = [2023, 2024, 2025, 2026];
-  // походы в баню за год ("all" — за 2023–2026), всей лиги или одного участника
+  // походы в баню за год ("all" — с 2023 года), всей лиги или одного участника
   function countFor(b, year, player) {
-    const one = (y) => y === 2026 ? (player ? b.v26?.[player] || 0 : b.n26) : (player ? b.histBy?.[y]?.[player] || 0 : b.hist?.[y] || 0);
+    const one = (y) => y === SEASON ? (player ? b.v26?.[player] || 0 : b.n26) : (player ? b.histBy?.[y]?.[player] || 0 : b.hist?.[y] || 0);
     return year === "all" ? YEARS.reduce((a, y) => a + one(y), 0) : one(year);
   }
 
   // Сколько очков даст участнику первый поход в эту баню в 2026 (п. 9–14): поход, уникальная, общественная, ультра,
-  // новый регион и страна. Компания и долгая зависят от похода, а не от бани, — их не считаем. null — уже был в 2026.
+  // новый регион и страна. Компания и долгая зависят от похода, а не от бани, — их не считаем. null — уже был в этом сезоне.
   function potentialFor(player) {
     const mine = baths.filter((b) => b.v26?.[player]);
     const regions = new Set(mine.filter((b) => b.region && b.country).map(placeKey));
@@ -178,8 +189,8 @@
       return parts;
     };
   }
-  // последний год до 2026, когда участник был в бане («знакомая · 2024»)
-  const knownSince = (b, player) => [2025, 2024, 2023].find((y) => b.histBy?.[y]?.[player]);
+  // последний год до текущего, когда участник был в бане («знакомая · 2024»)
+  const knownSince = (b, player) => historyYears.find((y) => b.histBy?.[y]?.[player]);
   // расстояние по дуге, км
   function distKm([la1, lo1], [la2, lo2]) {
     const r = Math.PI / 180, x = Math.sin(((la2 - la1) * r) / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(((lo2 - lo1) * r) / 2) ** 2;
@@ -229,15 +240,15 @@
   const markSvg = () => $(".brand .mark").outerHTML;
 
   // ---------- недели чемпионата (МСК) ----------
-  // W1 = 1–4 января, дальше пн–вс; вс после 22:59 МСК уходит в следующую неделю
-  function weekOf(localStr) {
-    const d = new Date(localStr.slice(0, 10) + "T00:00:00Z");
-    const [hh, mm] = localStr.slice(11, 16).split(":").map(Number);
-    if (d.getUTCDay() === 0 && (hh > 22 || (hh === 22 && mm > 59))) d.setUTCDate(d.getUTCDate() + 1);
-    const start2 = Date.UTC(2026, 0, 5);
-    if (d < start2) return 1;
-    return Math.floor((d - start2) / 864e5 / 7) + 2;
+  // Локальные строки уже в МСК. Неделя — по посту, сезон — по заходу.
+  function weekOf(localStr, year = Number(localStr.slice(0, 4))) {
+    const jan = Date.UTC(year, 0, 1), end = Date.UTC(year + 1, 0, 1);
+    const monday = jan + (7 - (new Date(jan).getUTCDay() + 6) % 7) * 864e5;
+    const t = Date.parse(localStr.slice(0, 16) + "Z") + 3600e3;
+    return Math.max(1, 2 + Math.floor((Math.min(t, end - 1) - monday) / (7 * 864e5)));
   }
+  const inSeason = (v) => Number(v.date.slice(0, 4)) === SEASON;
+  const visitWeek = (v) => v.week ?? weekOf(v.posted || v.date, Number(v.date.slice(0, 4)));
   const mskDate = () => new Date(Date.now() + 3 * 3600e3); // UTC-поля = московское время
   const mskNow = () => mskDate().toISOString().slice(0, 16);
   const mskIso = (t) => new Date(new Date(t).getTime() + 3 * 3600e3).toISOString().slice(0, 16);   // момент → МСК 'YYYY-MM-DDTHH:MM'
@@ -284,13 +295,16 @@
     if (day === new Date(Date.parse(today + "T00:00:00Z") - 864e5).toISOString().slice(0, 10)) return "вчера";
     return new Date(day + "T00:00:00Z").toLocaleDateString("ru-RU", { day: "numeric", month: "short", timeZone: "UTC" });
   }
-  const curWeek = weekOf(mskNow());
+  const curWeek = weekOf(mskNow(), SEASON);
+  const yearEnd = Date.UTC(SEASON + 1, 0, 1);
+  const finalWeek = curWeek === weekOf(`${SEASON}-12-31T23:59`);
+  const deadline = finalWeek ? "1 января в 00:00 МСК" : "в воскресенье в 23:00 МСК";
   function timeLeft() {
     const now = mskDate(), end = new Date(now);
     end.setUTCDate(now.getUTCDate() + ((7 - now.getUTCDay()) % 7));
-    end.setUTCHours(22, 59, 59, 0);
+    end.setUTCHours(23, 0, 0, 0);
     if (end <= now) end.setUTCDate(end.getUTCDate() + 7);
-    const ms = end - now, d = Math.floor(ms / 864e5), h = Math.floor((ms % 864e5) / 36e5), m = Math.floor((ms % 36e5) / 6e4);
+    const ms = Math.max(0, (finalWeek ? yearEnd : end) - now), d = Math.floor(ms / 864e5), h = Math.floor((ms % 864e5) / 36e5), m = Math.floor((ms % 36e5) / 6e4);
     return d ? `${d} д ${h} ч` : h ? `${h} ч ${m} мин` : `${m} мин`;
   }
   // очки за места с делёжкой (п. 7)
@@ -383,7 +397,7 @@
   });
   function pinIcon(b) {
     if (b.id === openId) return dropIcon(`var(--t-${b.t})`, glyphOf(b.t));
-    // размер — по походам в 2026, силуэт внутри — тип бани
+    // размер — по походам в этом сезоне, силуэт внутри — тип бани
     const size = b.n26 ? Math.round(Math.min(23 + Math.sqrt(b.n26) * 2.2, 34)) : 21;
     const glyph = glyphOf(b.t);
     return L.divIcon({
@@ -406,7 +420,7 @@
       [totalVisits, plural(totalVisits, "поход", "похода", "походов")],
       [visited26.length, plural(visited26.length, "баня", "бани", "бань")],
       [countries26.size, plural(countries26.size, "страна", "страны", "стран")],
-    ].map(([n, l]) => `<div><b>${n.toLocaleString("ru-RU")}</b><span>${l} в 2026</span></div>`).join("");
+    ].map(([n, l]) => `<div><b>${n.toLocaleString("ru-RU")}</b><span>${l} в ${SEASON}</span></div>`).join("");
   }
   renderKpis();
 
@@ -529,12 +543,12 @@
     const types = new Set($$("#fType button[data-t][aria-pressed=true]").map((x) => x.dataset.t)), season = $("#fSeason").value;
     const league = types.size > 0 || !uu;   // нажат только «УУ» — бань лиги нет, одни УУ
     const country = $("#fCountry").value, player = $("#fPlayer").value, prec = $("#fPrec").value;
-    const past = /^20(23|24|25)$/.test(season) ? +season : 0;   // 05.11: бани прошлого сезона — из профиля участника («2025 на карте»)
-    const metric = past ? (b) => countFor(b, past, player || undefined) : season === "2026" ? (b) => (player ? b.v26?.[player] || 0 : b.n26) : (b) => (player ? countFor(b, "all", player) : b.nAll);
+    const past = historyYears.includes(+season) ? +season : 0;   // 05.11: бани прошлого сезона — из профиля участника («2025 на карте»)
+    const metric = past ? (b) => countFor(b, past, player || undefined) : season === String(SEASON) ? (b) => (player ? b.v26?.[player] || 0 : b.n26) : (b) => (player ? countFor(b, "all", player) : b.nAll);
     // выбран участник — «были / не были в 2026» считаются про него, а не про всю лигу:
     // «Не были в 2026» — все бани, где он в этом сезоне ещё не был, со счётом, сколько очков даст первый поход
     const inSeason = (b) => past ? metric(b) > 0 : season === "all" ? !player || metric(b) > 0
-      : season === "2026" ? (player ? metric(b) > 0 : b.n26 > 0 || b.isNew)
+      : season === String(SEASON) ? (player ? metric(b) > 0 : b.n26 > 0 || b.isNew)
       : player ? !(b.v26?.[player] > 0) : b.n26 === 0;
     const pot = player && season === "never" ? potentialFor(player) : null;
     const precOk = (b) => !prec || (prec === "none" ? !b.ll : prec === "auto" ? b.prec === "auto" : !!b.ll && b.prec !== "exact");
@@ -571,9 +585,9 @@
     const rich = pot ? current.filter((b) => b._pot.length >= 3).length : 0;
     // «1 144 бани» крупно, под ним — сколько из них в 2026 и где был ты (02.11, макет)
     const in26 = current.filter((b) => b.n26 > 0).length, mine = myNick && !player ? current.filter((b) => countFor(b, "all", myNick) > 0).length : 0;
-    const sub = pot ? `${player}: новые в 2026${rich ? ` · +3 и больше — ${rich}` : ""}`
-      : [season === "all" ? `${in26.toLocaleString("ru-RU")} в 2026` : season === "2026" ? "походы в 2026" : past ? `походы в ${past}` : "никто не был в 2026",
-        mine && `ты был в ${mine}`, player && `${player} был${season === "2026" || past ? ` в ${past || 2026}` : ""}`,
+    const sub = pot ? `${player}: новые в ${SEASON}${rich ? ` · +3 и больше — ${rich}` : ""}`
+      : [season === "all" ? `${in26.toLocaleString("ru-RU")} в ${SEASON}` : season === String(SEASON) ? `походы в ${SEASON}` : past ? `походы в ${past}` : `никто не был в ${SEASON}`,
+        mine && `ты был в ${mine}`, player && `${player} был${season === String(SEASON) || past ? ` в ${past || SEASON}` : ""}`,
         unseen != null && league && `+ ${unseen.toLocaleString("ru-RU")} УУ`,
         prec === "rough" ? "точка примерная" : prec === "auto" ? "среднеточные" : prec === "none" ? "без точки" : noPin ? `${noPin} без точки` : ""].filter(Boolean).join(" · ");
     $("#count").innerHTML = `<b>${current.length.toLocaleString("ru-RU")} ${plural(current.length, "баня", "бани", "бань")}</b><span>${esc(sub)}</span>`;
@@ -594,7 +608,7 @@
     note.hidden = season !== "never" || (!!pot && seen);
     note.innerHTML = (pot
       ? "Цифра справа — очки за первый поход: +1 поход, +1 уникальная, ещё по +1 за общественную, ультру, новый регион и страну. Компания и долгая — сверху."
-      : `Здесь бани, где в 2026 не был никто из лиги. Выбери участника${myNick ? " или нажми «Я»" : ""} — покажу новые для него бани и сколько очков даст каждая.`)
+      : `Здесь бани, где в ${SEASON} не был никто из лиги. Выбери участника${myNick ? " или нажми «Я»" : ""} — покажу новые для него бани и сколько очков даст каждая.`)
       + (pot ? '<button type="button" class="x-note" aria-label="Понятно, скрыть">✕</button>' : "");
     const LIMIT = 250;
     // выбран участник — рядом с регионом дата его последнего похода с портала (журнал видят только участники)
@@ -632,7 +646,7 @@
     let w = curWeek, live = true;
     const rowsFor = (wk) => standings.map((s) => [s.name, s.weekBaths[wk] ?? 0]).filter((r) => r[1] > 0).sort((a, b) => b[1] - a[1]);
     let rows = rowsFor(w);
-    if (!rows.length) { w = curWeek - 1; live = false; rows = rowsFor(w); }
+    if (!rows.length && curWeek > 1 && !finalWeek) { w = curWeek - 1; live = false; rows = rowsFor(w); }
     const pts = placePoints(rows), max = rows[0]?.[1] || 1;
     const leader = rows[0]?.[0];
     const wasOpen = $("#race").classList.contains("open");
@@ -642,7 +656,7 @@
           <div class="eyebrow">${live ? "Гонка недели" : "Итоги недели"} · <b>W${w}</b></div>
           <div class="race-title">${leader ? `${esc(leader)} ${live ? "впереди" : "победил"}` : "Пока тишина"}</div>
         </div>
-        ${live ? `<span class="race-timer" title="до воскресенья 22:59 МСК">${icon("clock")}${timeLeft()}</span>` : ""}
+        ${live ? `<span class="race-timer" title="Итоги ${deadline}">${icon("clock")}${timeLeft()}</span>` : ""}
         <button class="race-toggle" aria-label="Показать гонку">${icon("chev")}</button>
       </div>
       <ol class="race-list">${rows.slice(0, 5).map(([n, c], i) => `
@@ -660,7 +674,11 @@
   }
   renderRace();
   // страница открыта дольше недели (прошло воскресенье 22:59) — перезагружаем: сменилась текущая неделя и места
-  setInterval(() => { if (weekOf(mskNow()) !== curWeek) location.reload(); renderRace(); renderTimer(); }, 60e3);
+  setInterval(() => {
+    if (D.live && (mskDate().getUTCFullYear() > SEASON || weekOf(mskNow(), SEASON) !== curWeek)) return location.reload();
+    renderRace(); renderTimer();
+    if (!past && viewWeek === curWeek && !$("#tWeek").hidden) renderWeek();
+  }, 60e3);
 
   // ---------- карточка бани ----------
   let openId = null, dropAt = null;   // dropAt — у какой бани сейчас нарисована капля
@@ -721,7 +739,7 @@
     for (const y of Object.values(b.histBy || {})) for (const [n, k] of Object.entries(y)) allBy[n] = (allBy[n] || 0) + k;
     for (const [n, k] of Object.entries(b.v26 || {})) allBy[n] = (allBy[n] || 0) + k;
     const whoAll = Object.entries(allBy).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0], "ru")), own = ownerOf(b);
-    const years = [...hist.map(([y, n]) => [y, n]), ["2026", b.n26]].filter(([, n]) => n > 0);
+    const years = [...hist.map(([y, n]) => [y, n]), [String(SEASON), b.n26]].filter(([, n]) => n > 0);
     // карты — сразу поиском по названию; придут факты сверки — подставим их ссылки
     const qMap = encodeURIComponent([b.name, b.region || b.country].filter(Boolean).join(", "));
     const yaUrl = exact ? `https://yandex.ru/maps/?pt=${b.ll[1]},${b.ll[0]}&z=17&text=${encodeURIComponent(b.name)}` : `https://yandex.ru/maps/?text=${qMap}`;
@@ -797,14 +815,14 @@
         <section class="d-who">
           <div class="d-sh"><h3>Кто парился</h3>${whoAll.length > 6 ? `<button type="button" class="linkbtn" id="dWhoAll">все ${whoAll.length}</button>` : ""}</div>
           ${own && own.kind !== "free" ? `<div class="d-owner"><span class="d-owner-ava">${ava(own.who[0])}<i class="hat-on" aria-hidden="true"></i></span><span>
-            <b>${own.kind === "owner" ? `${esc(own.who[0])} — хозяин бани в 2026` : `${esc(own.who.join(" и "))} делят шапку в 2026`}</b>
+            <b>${own.kind === "owner" ? `${esc(own.who[0])} — хозяин бани в ${SEASON}` : `${esc(own.who.join(" и "))} делят шапку в ${SEASON}`}</b>
             <small>${own.n} ${plural(own.n, "поход", "похода", "походов")} из ${b.n26} в сезоне</small></span></div>` : ""}
           ${whoAll.length ? `<div class="who" id="dWho">${whoAll.map(([p, n], i) => `<button data-player="${esc(p)}" ${i >= 6 ? "hidden" : ""}>${ava(p, "sm")}${esc(p)}${n > 1 ? `<b>×${n}</b>` : ""}</button>`).join("")}</div>`
             : `<p class="hint" style="margin:0">С 2023 года здесь никого из лиги не было — первые, кто сходит, возьмут +1 за ультрауникальную и +1 за уникальную.</p>`}
           ${years.length ? `<button type="button" class="d-years-btn" id="dYearsBtn" aria-expanded="false" aria-controls="dYears">Походы лиги по годам: <b>${years.map(([, n]) => n).join(" → ")}</b>${icon("chev")}</button>
           <div class="d-years" id="dYears" hidden>${years.slice().reverse().map(([y]) => {
             // кто был в этот год (03.11, Витёк: при сверке — у кого спросить); свежие годы сверху, по пять ников
-            const by = Object.entries(y === "2026" ? b.v26 || {} : b.histBy?.[y] || {}).sort((a, c) => c[1] - a[1] || a[0].localeCompare(c[0], "ru"));
+            const by = Object.entries(y === String(SEASON) ? b.v26 || {} : b.histBy?.[y] || {}).sort((a, c) => c[1] - a[1] || a[0].localeCompare(c[0], "ru"));
             const n = by.reduce((a, [, k]) => a + k, 0);
             return `<p><b>${y}</b><span class="dy-n">${n}</span><span>${by.slice(0, 5).map(([nick, k]) => `<button type="button" class="linkbtn" data-player="${esc(nick)}">${esc(nick)}</button>${k > 1 ? ` ×${k}` : ""}`).join(", ")}${by.length > 5 ? ` и ещё ${by.length - 5}` : ""}</span></p>`;
           }).join("")}</div>` : ""}
@@ -933,7 +951,7 @@
         go.disabled = pick === b.t;
         const n = b.n26 || 0;
         note.textContent = pick === b.t ? "Это и есть текущий тип."
-          : `«${b.name}»: ${TYPE_LABEL[b.t]} → ${TYPE_LABEL[pick]}. ${n ? `Очки за ${n} ${plural(n, "поход", "похода", "походов")} сюда в 2026 пересчитаются.` : "Очки за походы сюда пересчитаются."}`;
+          : `«${b.name}»: ${TYPE_LABEL[b.t]} → ${TYPE_LABEL[pick]}. ${n ? `Очки за ${n} ${plural(n, "поход", "похода", "походов")} сюда в ${SEASON} пересчитаются.` : "Очки за походы сюда пересчитаются."}`;
       }));
       $("#dTypeCancel", d).onclick = close;
       go.onclick = async () => {
@@ -1449,8 +1467,8 @@
     const b = byId.get(id);
     const mine = visits.filter((v) => v.bathId === id && v.status === "ok" && (v.player === myNick || v.companions.includes(myNick)))
       .map((v) => v.date).sort().pop();
-    // походы 2026 из таблицы лежат в v26, прошлых лет — в histBy
-    const year = b?.v26?.[myNick] > 0 ? "2026" : Object.keys(b?.histBy || {}).filter((y) => b.histBy[y]?.[myNick] > 0).sort().pop();
+    // походы сезона лежат в v26, прошлых лет — в histBy
+    const year = b?.v26?.[myNick] > 0 ? String(SEASON) : Object.keys(b?.histBy || {}).filter((y) => b.histBy[y]?.[myNick] > 0).sort().pop();
     // поход ещё на проверке (08.11) — оценить можно сразу, по этому походу; в рейтинг — после «засчитано»
     const held = !mine && !year && visits.filter((v) => v.bathId === id && v.status === "pending" && (v.player === myNick || v.companions.includes(myNick)))
       .sort((a, b) => b.date.localeCompare(a.date))[0];
@@ -1667,10 +1685,10 @@
     if (past) return;   // шапка и пьедестал сейчас показывают прошлый сезон
     const playedWeeks = Math.max(0, ...standings.flatMap((s) => Object.keys(s.weekPts || {}).map(Number)));
     // на телефоне вместо «разыграно…» — сколько до конца недели: отдельной плашки таймера там нет
-    $("#tableEyebrow").innerHTML = `<span>Сезон 2026<span class="eb-played"> · разыграно <b>${playedWeeks}</b> ${plural(playedWeeks, "неделя", "недели", "недель")}</span>`
+    $("#tableEyebrow").innerHTML = `<span>Сезон ${SEASON}<span class="eb-played"> · разыграно <b>${playedWeeks}</b> ${plural(playedWeeks, "неделя", "недели", "недель")}</span>`
       + `<span class="eb-left"> · W${curWeek} · ещё <b>${timeLeft()}</b></span></span>`;
     // в начале сезона (или на пустой базе) участников может быть меньше трёх — пьедестал без пустых ступеней
-    $("#podium").innerHTML = podiumHtml(ranked);
+    $("#podium").innerHTML = podiumHtml(ranked) || `<p class="hint">В сезоне ${SEASON} пока нет засчитанных бань.</p>`;
   }
   rankTable();
   const renderTimer = () => {
@@ -1685,7 +1703,7 @@
     const rows = [...(past ? past.rows : ranked)].sort((a, b) => sortDir * ((a[sortKey] ?? 0) - (b[sortKey] ?? 0)) || a.place - b.place);
     // прошлый сезон: без линии Кубка, без графика 12 недель (вместо него — «Все недели» ниже) и без столбцов, которых в его таблице не было
     const byTotal = !past && sortKey === "total" && sortDir < 0, mine = D.live ? me?.nick : null;
-    const cols = past ? COLS.filter(([k]) => k in past.rows[0]) : COLS;
+    const cols = past ? COLS.filter(([k]) => k in (past.rows[0] || {})) : COLS;
     const th = (k, l, cls = "", tip = "") => `<th data-k="${k}" class="${cls} ${k === sortKey ? "on" : ""}" aria-sort="${k === sortKey ? (sortDir < 0 ? "descending" : "ascending") : "none"}"${tip ? ` data-tip="${esc(tip)}"` : ""}><button type="button" class="table-sort" aria-label="Сортировать: ${esc(tip || (k === "place" ? "место" : l))}"><span>${l}${k === sortKey ? (sortDir < 0 ? " ↓" : " ↑") : ""}</span></button></th>`;
     $("#tableColsHelp").innerHTML = [["#", "Место в чемпионате"], ["Шапка", "Победы в неделях"], ["Очки", "Сумма очков за сезон"], ...cols.map(([, label, tip]) => [label, tip])]
       .map(([label, tip]) => `<dt>${label}</dt><dd>${tip}</dd>`).join("") + '<dt>Сортировка</dt><dd>Нажми на заголовок, чтобы отсортировать. Повторно — в обратном порядке.</dd>';
@@ -1703,10 +1721,10 @@
   }
   // ---------- недельный зачёт: как лист «недельный зачёт» у Комиссии ----------
   // W1 — с 1 января до первого воскресенья, дальше пн–вс (п. 6)
-  function weekRange(w, year = 2026) {
+  function weekRange(w, year = SEASON) {
     const jan1 = new Date(Date.UTC(year, 0, 1)), firstMon = new Date(jan1), dec31 = Date.UTC(year, 11, 31);
     // первый понедельник после 1 января; 2023 начался с воскресенья — Комиссия отнесла его к первой неделе (в году 52 недели)
-    firstMon.setUTCDate(1 + (((8 - jan1.getUTCDay()) % 7) || 7) + (jan1.getUTCDay() === 0 ? 7 : 0));
+    firstMon.setUTCDate(1 + (((8 - jan1.getUTCDay()) % 7) || 7) + (year === 2023 ? 7 : 0));
     const start = w === 1 ? jan1 : new Date(firstMon.getTime() + (w - 2) * 7 * 864e5);
     const end = new Date(Math.min(dec31, w === 1 ? firstMon.getTime() - 864e5 : start.getTime() + 6 * 864e5));
     const d = (x, m) => x.toLocaleDateString("ru-RU", { day: "numeric", ...(m ? { month: "long" } : {}), timeZone: "UTC" });
@@ -1753,7 +1771,7 @@
         <td class="wk-pts">${r.pts ? "+" + fmt(r.pts) : "—"}</td></tr>`).join("")}</tbody>`
       : `<tbody><tr><td class="l" style="padding:22px">${live ? "На этой неделе пока никто не парился. Самое время." : "На этой неделе никто не парился — неделя не разыгрывалась."}</td></tr></tbody>`;
     $("#wNote").textContent = live
-      ? "Очки за место начислятся после воскресенья 22:59 МСК. Поделили место — делят и очки (п. 7)."
+      ? `Очки за место начислятся ${deadline}. Поделили место — делят и очки (п. 7).`
       : `Всего за неделю: ${rows.reduce((a, r) => a + r.baths, 0)} ${plural(rows.reduce((a, r) => a + r.baths, 0), "баня", "бани", "бань")}.`;
     renderWeekGrid();
   }
@@ -1774,10 +1792,18 @@
   function renderWeekGrid() { $("#weekGrid").innerHTML = weekGridHtml(viewWeek); }
   // чемпионы прошлых лет (23.11, со слов лиги): год, чемпионат, кубок. Новый сезон — строкой сверху после финала
   const CHAMPS = [[2025, ["Ден"], ["Хвост", "Денис"]], [2024, ["Диман"], ["Диман"]], [2023, ["Фил"], ["Ахмед"]]];
-  function renderChamps() {
+  async function renderChamps() {
+    const years = [...CHAMPS];
+    for (const y of data.seasons || []) if (y >= 2026) {
+      try {
+        const a = await loadSeason(y);
+        if (a?.rows.length) years.push([y, [a.rows[0].name], a.cup?.winners || []]);
+      } catch (err) { toast("Не получилось: " + err.message); }
+    }
+    years.sort((a, b) => b[0] - a[0]);
     const who = (a) => `<td class="l who-cell"><span>${a.map((n) => `<button type="button" data-player="${esc(n)}">${ava(n, "sm")}${esc(n)}</button>`).join("")}</span></td>`;
     $("#champs").innerHTML = `<thead><tr><th class="l">Год</th><th class="l">Чемпионат</th><th class="l">Кубок</th></tr></thead>
-      <tbody>${CHAMPS.map(([y, champ, cup]) => `<tr><td class="l yr">${y}</td>${who(champ)}${who(cup)}</tr>`).join("")}</tbody>`;
+      <tbody>${years.map(([y, champ, cup]) => `<tr><td class="l yr">${y}</td>${who(champ)}${who(cup)}</tr>`).join("")}</tbody>`;
     $$("#champs [data-player]").forEach((b) => (b.onclick = () => openPlayer(b.dataset.player)));
   }
   let tableSeen = false;   // «Таблицу» уже открывали
@@ -1791,7 +1817,11 @@
     if (m === "week" && !past) renderWeek();
     if (m === "cup") past ? renderPastCup() : renderCup();
   }
-  async function openCupTab() { if (past) await setSeason(2026); setTableMode("cup"); }
+  async function openCupTab() {
+    if (!cup && data.seasons?.includes(2026)) await setSeason(2026);
+    else if (past) await setSeason(SEASON);
+    setTableMode(past || cup ? "cup" : "season");
+  }
   // кубок прошлого сезона — сеткой, как плей-офф: туры столбцами слева направо, встречи в столбик; в столбце могут быть
   // два пути (чемпионов и ебланов). Кто прошёл дальше — w в архиве; x — уточнение при равенстве (уникальные, бани)
   function renderPastCup() {
@@ -1804,16 +1834,16 @@
           <div class="br-body">${col.parts.map((p) => `<div class="br-part">${p.title ? `<div class="br-path">${esc(p.title)}</div>` : ""}
             ${p.groups.map((g) => `<div class="br-match">${g.map(team).join("")}</div>`).join("")}
             ${p.note ? `<small class="br-note">${esc(p.note)}</small>` : ""}</div>`).join("")}</div></div>`).join("")}</div></div>
-        <p class="note">Очки за тур; у команды — сумма. Выделены те, кто прошёл дальше.</p>`;
+        <p class="note">Очки за тур; у команды — сумма. ${past.season === 2026 ? "Выделены победители Кубка." : "Выделены те, кто прошёл дальше."}</p>`;
   }
   $("#tPastCup").addEventListener("click", (e) => { const b = e.target.closest("[data-player]"); if (b) openPlayer(b.dataset.player, past?.season); });
   // выбор сезона (24.11): у прошлого — три вкладки: общий зачёт, «Все недели» и сетка кубка; таймера и линии Кубка нет
-  const seasonOpts = [2026, ...(data.seasons || [])].map((y) => `<option value="${y}">Сезон ${y}</option>`).join("");
+  const seasonOpts = [SEASON, ...(data.seasons || [])].map((y) => `<option value="${y}">Сезон ${y}</option>`).join("");
   async function setSeason(y) {
     let a = null;
-    if (y !== 2026) try { a = await loadSeason(y); } catch (err) { toast("Не получилось: " + err.message); }
+    if (y !== SEASON) try { a = await loadSeason(y); } catch (err) { toast("Не получилось: " + err.message); }
     past = a ? { season: y, ...a } : null;
-    $("#tSeasonPick").value = past ? y : 2026;
+    $("#tSeasonPick").value = past ? y : SEASON;
     $('#tMode [data-m="cup"]').hidden = !past && !cup;
     $('#tMode [data-m="week"]').textContent = past ? "Все недели" : "Недельный зачёт";
     $("#tableTimer").hidden = !!past; $("#tSeason .cupnote").hidden = !!past;
@@ -1836,11 +1866,14 @@
     $("#rSeasonPick").onchange = async (e) => {
       const y = +e.target.value;
       let r = null;
-      if (y !== 2026) try { r = (await loadSeason(y))?.rules; } catch (err) { toast("Не получилось: " + err.message); }
-      if (!r) e.target.value = 2026;
-      const cupTab = $('#rulesTabs [data-rules="cup"]').getAttribute("aria-pressed") === "true";
-      $("#rulesTabs").hidden = !!r; $("#rulesChamp").hidden = !!r || cupTab; $("#rulesCup").hidden = !!r || !cupTab; $("#rulesPast").hidden = !r;
-      $("#rulesEyebrow").textContent = r ? r.title : "Положение о четвёртом чемпионате";
+      if (y < 2026) try { r = (await loadSeason(y))?.rules; } catch (err) { toast("Не получилось: " + err.message); }
+      if (!r && y < 2026) e.target.value = SEASON;
+      const ruleYear = Number(e.target.value);
+      $("#ruleYear").textContent = ruleYear;
+      $$("[data-only-2026]").forEach((el) => el.hidden = ruleYear !== 2026);
+      const cupTab = ruleYear === 2026 && $('#rulesTabs [data-rules="cup"]').getAttribute("aria-pressed") === "true";
+      $("#rulesTabs").hidden = ruleYear !== 2026; $("#rulesChamp").hidden = !!r || cupTab; $("#rulesCup").hidden = !!r || !cupTab; $("#rulesPast").hidden = !r;
+      $("#rulesEyebrow").textContent = r ? r.title : ruleYear === 2026 ? "Положение о четвёртом чемпионате" : `Чемпионат ${ruleYear}`;
       $("#rulesPast").innerHTML = !r ? "" : `<div class="pricelist"><div class="pl-title">Прейскурант</div>
         ${r.price.map((p) => `<div class="pl-row"><span>${esc(p.t)}${p.s ? `<small>${esc(p.s)}</small>` : ""}</span><i></i><b>${esc(p.v)}</b></div>`).join("")}</div>
         <h2 class="h2">Места по итогам недели</h2>
@@ -1851,6 +1884,7 @@
         <details class="rules-full"><summary>Положение целиком</summary><ol class="fine rules-past">${r.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ol></details>`;
     };
   }
+  if (SEASON > 2026) $("#rSeasonPick").dispatchEvent(new Event("change"));
   $("#tMode").addEventListener("click", (e) => { const b = e.target.closest("button[data-m]"); if (b) setTableMode(b.dataset.m); });
   $("#wPrev").onclick = () => { viewWeek = Math.max(1, viewWeek - 1); renderWeek(); };
   $("#wNext").onclick = () => { viewWeek = Math.min(curWeek, viewWeek + 1); renderWeek(); };
@@ -1864,7 +1898,12 @@
   });
   $("#weekTable").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-player]"); if (tr) openPlayer(tr.dataset.player, past?.season); });
   $("#weekPodium").addEventListener("click", (e) => { const n = e.target.closest("[data-player]"); if (n) openPlayer(n.dataset.player, past?.season); });
-  window.openWeekly = async () => { show("table"); if (past) await setSeason(2026); setTableMode("week"); };
+  window.openWeekly = async (year = SEASON, week = curWeek) => {
+    show("table");
+    if (past || year !== SEASON) await setSeason(year);
+    if (!past) viewWeek = year === SEASON ? week : curWeek;
+    setTableMode("week");
+  };
 
   $("#standings").addEventListener("click", (e) => {
     const th = e.target.closest("th[data-k]");
@@ -1880,7 +1919,7 @@
   renderTable();
 
   // ---------- хозяева бань ----------
-  // Хозяин бани — у кого больше всех походов в ней за сезон 2026, и не меньше двух: шапку держит тот, кто ходит чаще
+  // Хозяин бани — у кого больше всех походов в ней за сезон, и не меньше двух: шапку держит тот, кто ходит чаще
   // (как мэр в Swarm и Local Legend в Strava). Поровну у нескольких — шапку делят; все по разу — баня свободна.
   // Пока по сезону: дат в таблице Комиссии нет, а портал хранит их с 26.09 — на скользящие 90 дней перейдём позже.
   // На карте — только бани с точной точкой: примерные легли бы кучей в центр города (15.10).
@@ -2046,7 +2085,7 @@
   function journalOf(name) {
     const by = new Map();
     for (const v of visits) {
-      if (v.status === "rejected" || !byId.has(v.bathId) || !(v.player === name || v.companions?.includes(name))) continue;
+      if (!inSeason(v) || v.status === "rejected" || !byId.has(v.bathId) || !(v.player === name || v.companions?.includes(name))) continue;
       const r = by.get(v.bathId) || { last: "", ok: 0, pending: 0 };
       if (v.status === "pending") r.pending++; else r.ok++;
       if (v.date > r.last) r.last = v.date;
@@ -2062,10 +2101,10 @@
     ["k", "Компания", "Душа компании", "Компанеец"], ["private", "Частные", "Частник"], ["spa", "Хуитнес", "Хуитнесмен"]];
   const PTYPE_MIN = 20, PTYPE_NEAR = 0.1;
   // Прошлые сезоны (24.11) — из архива: оси посещений только те, что тогда считали (долгие — с 2025, ультра и компания — с 2024)
-  function playerType(s, year = 2026, rows = ranked) {
+  function playerType(s, year = SEASON, rows = ranked) {
     const byType = {};   // ник → тип бани → походов в сезоне
     for (const b of baths) for (const y of year === "all" ? YEARS : [year])
-      for (const [n, c] of Object.entries((y === 2026 ? b.v26 : b.histBy?.[y]) || {})) ((byType[n] ||= {})[b.t] = (byType[n][b.t] || 0) + c);
+      for (const [n, c] of Object.entries((y === SEASON ? b.v26 : b.histBy?.[y]) || {})) ((byType[n] ||= {})[b.t] = (byType[n][b.t] || 0) + c);
     const raw = (r, key) => (key in TYPE_LABEL ? byType[r.name]?.[key] || 0 : r[key] || 0);
     const share = (r, key) => { const d = key in TYPE_LABEL ? Object.values(byType[r.name] || {}).reduce((a, x) => a + x, 0) : r.den?.[key] ?? r.baths; return d ? raw(r, key) / d : 0; };
     const league = rows.filter((r) => r.baths >= 5);
@@ -2098,7 +2137,7 @@
         ${axes.map((a, i) => { const [x, y] = at(i, Math.max(0.04, a.v)); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3"/>`; }).join("")}
         ${labels}
       </svg>
-      <p class="hint">По каждой оси — место в лиге по доле таких походов: край — выше всех, середина — как у половины лиги. Числа — сколько их ${year === "all" ? "за все годы; ультра и компанию считали с 2024, долгие — с 2025, их доля — от бань тех лет" : `в сезоне${year === 2026 ? "" : ` ${year}`}`}.</p>
+      <p class="hint">По каждой оси — место в лиге по доле таких походов: край — выше всех, середина — как у половины лиги. Числа — сколько их ${year === "all" ? "за все годы; ультра и компанию считали с 2024, долгие — с 2025, их доля — от бань тех лет" : `в сезоне${year === SEASON ? "" : ` ${year}`}`}.</p>
     </section>`;
   }
   // 25.11: тип «за все годы» — таблицы сезонов сложены по участнику; отметку, которую считали не всегда (ультра и компания — с 2024,
@@ -2128,15 +2167,14 @@
       || { name, total: 0, baths: 0, u: 0, uu: 0, long: 0, k: 0, pub: 0, reg: 0, weekPts: {}, weekBaths: {}, place: ranked.length + 1 };
     const weeks = Array.from({ length: curWeek }, (_, i) => i + 1);
     const maxB = Math.max(1, ...weeks.map((w) => s.weekBaths[w] ?? 0));
-    // 05.11: бани, география и типы — за выбранный год (2023–2026); очки, плитки и недели — сезон 2026, прошлых по неделям нет
-    // в 2026 ещё не был, но был раньше — сразу последний его сезон
-    year ??= s.baths ? 2026 : [2025, 2024, 2023].find((y) => baths.some((b) => b.histBy?.[y]?.[name])) || 2026;
-    // "all" — за всё время (2023–2026): походы складываем по годам
-    const inYear = (b, y) => (y === 2026 ? b.v26?.[name] : b.histBy?.[y]?.[name]) || 0;
+    // Если в новом сезоне ещё не был, показываем последний год с походами.
+    year ??= s.baths ? SEASON : historyYears.find((y) => baths.some((b) => b.histBy?.[y]?.[name])) || SEASON;
+    // "all" — складываем походы по годам
+    const inYear = (b, y) => (y === SEASON ? b.v26?.[name] : b.histBy?.[y]?.[name]) || 0;
     const cnt = (b) => (year === "all" ? YEARS.reduce((a, y) => a + inYear(b, y), 0) : inYear(b, year));
     playerYear = year;
     // чемпионат по годам: место, очки и бани в каждом сезоне, где участник был в таблице
-    const champ = [...(data.seasons || []).map((y) => [y, archive[y]?.rows?.find((r) => r.name === name)]), [2026, s.baths ? s : null]]
+    const champ = [...(data.seasons || []).map((y) => [y, archive[y]?.rows?.find((r) => r.name === name)]), [SEASON, s.baths ? s : null]]
       .filter(([, r]) => r).sort((a, b) => a[0] - b[0]);
     // 24.11: вместо строк — график по годам с выбором, что смотреть: место (первое — наверху), очки или бани; точка — тот год
     const champSvg = (m) => {
@@ -2152,21 +2190,21 @@
         + `<rect x="${(p.x - 30).toFixed(1)}" y="0" width="60" height="${H}"/><circle cx="${p.x.toFixed(1)}" cy="${p.py.toFixed(1)}" r="4.5"/>`
         + `<text class="pc-val" x="${p.x.toFixed(1)}" y="${(p.py - 11).toFixed(1)}">${m === "total" ? fmt(val(p.r)) : val(p.r)}</text><text class="pc-year" x="${p.x.toFixed(1)}" y="${H - 8}">${p.y}</text></g>`).join("")}</svg>`;
     };
-    const champHtml = champ.length > 1 || (champ.length && champ[0][0] !== 2026) ? `<section><h3>Чемпионат по годам</h3><div class="pchamp"><div class="seg">${
+    const champHtml = champ.length > 1 || (champ.length && champ[0][0] !== SEASON) ? `<section><h3>Чемпионат по годам</h3><div class="pchamp"><div class="seg">${
       [["place", "Место"], ["total", "Очки"], ["baths", "Бани"]].map(([k, l]) => `<button type="button" data-champ="${k}" aria-pressed="${k === champMetric}">${l}</button>`).join("")
     }</div><div class="pc-chart">${champSvg(champMetric)}</div></div></section>` : "";
-    const pastRow = typeof year === "number" && year !== 2026 ? archive[year]?.rows : null;
+    const pastRow = typeof year === "number" && year !== SEASON ? archive[year]?.rows : null;
     const allRows = year === "all" ? allYearsRows() : null, typeRows = allRows || pastRow, typeRow = typeRows?.find((r) => r.name === name);
     const pastType = typeRow ? playerType(typeRow, year, typeRows) : "";
     const mine = baths.filter((b) => cnt(b)).sort((a, b) => cnt(b) - cnt(a));
     const regions = new Set(mine.filter((b) => b.region && b.country).map(placeKey));
     const ctry = new Set(mine.map((b) => b.country).filter(Boolean));
     const empty = !s.baths && !mine.length;
-    // бани по годам (03.11, Витёк): сколько разных бань и походов у участника в каждом сезоне — из таблицы и 2026
+    // бани по годам (03.11, Витёк): сколько разных бань и походов у участника в каждом сезоне — из таблицы и журнала
     const byYear = {};
     for (const b of baths) {
       for (const [y, who] of Object.entries(b.histBy || {})) if (who[name]) { const r = (byYear[y] ||= { baths: 0, n: 0 }); r.baths++; r.n += who[name]; }
-      if (b.v26?.[name]) { const r = (byYear["2026"] ||= { baths: 0, n: 0 }); r.baths++; r.n += b.v26[name]; }
+      if (b.v26?.[name]) { const r = (byYear[String(SEASON)] ||= { baths: 0, n: 0 }); r.baths++; r.n += b.v26[name]; }
     }
     const ys = Object.keys(byYear).sort();
     // бань по годам — кнопками: нажал год — ниже его бани, география и типы, «Показать на карте» — тот же год
@@ -2174,9 +2212,9 @@
     const allBaths = baths.filter((b) => YEARS.some((y) => inYear(b, y))).length;
     const yBtn = (v, label, n) => `<button type="button" data-year="${v}" aria-pressed="${String(v) === String(year)}"><b>${label}</b><small>${n} ${plural(n, "баня", "бани", "бань")}</small></button>`;
     const yearsLine = ys.length > 1 ? `<div class="seg p-years" role="group" aria-label="Бани по годам">${ys.map((y) => yBtn(y, y, byYear[y].baths)).join("")}${yBtn("all", "Всё", allBaths)}</div>` : "";
-    // плитки за выбранный год: у 2026 — из таблицы; у прошлых лет и «всего» — что известно по таблицам Комиссии
+    // плитки за выбранный год: у текущего — из таблицы; у прошлых лет и «всего» — что известно по таблицам Комиссии
     const firstYear = (b) => YEARS.find((y) => inYear(b, y));
-    const yearTiles = year === 2026 ? null : [
+    const yearTiles = year === SEASON ? null : [
       [mine.reduce((a, b) => a + cnt(b), 0), "походов"], [mine.length, year === "all" ? "разных бань" : "бань"],
       year === "all" ? [YEARS.filter((y) => byYear[y]).length, "сезонов в лиге"]
         : year === YEARS[0] ? [ctry.size, plural(ctry.size, "страна", "страны", "стран")]   // в первом году данных «впервые» — все бани
@@ -2191,7 +2229,7 @@
     // сверху — свежие походы с портала (по дате), ниже — бани из таблицы Комиссии (там дат нет); гостю журнал не виден
     const guest = D.live && !member;
     const own = D.live && me?.nick === name;   // своя карточка — аватарку можно сменить
-    const jr = guest || year !== 2026 ? new Map() : journalOf(name);   // даты походов — только у сезона портала
+    const jr = guest || year !== SEASON ? new Map() : journalOf(name);   // даты походов — только у сезона портала
     const onlyJournal = [...jr.keys()].filter((id) => !cnt(byId.get(id))).map((id) => byId.get(id));   // ещё на проверке
     const dated = [...mine.filter((b) => jr.has(b.id)), ...onlyJournal].sort((a, b) => jr.get(b.id).last.localeCompare(jr.get(a.id).last));
     const undated = mine.filter((b) => !jr.has(b.id)).sort((a, b) => cnt(b) - cnt(a) || a.name.localeCompare(b.name, "ru"));
@@ -2199,7 +2237,7 @@
       const r = jr.get(b.id), n = cnt(b);
       return `<button data-bath="${b.id}"><span>${tdot(b.t)}${esc(b.name)}</span><span class="bl-r">${r?.pending ? "<em>на проверке</em>" : ""}${n > 1 ? `<b>×${n}</b>` : ""}${r ? `<time datetime="${r.last.slice(0, 10)}">${dayLabel(r.last)}</time>` : ""}</span></button>`;
     };
-    const rows = [...dated.map(bRow), ...(undated.length && !guest && year === 2026 ? [`<div class="bl-sep">${dated.length ? "Раньше — по таблице Комиссии, там без дат" : "По таблице Комиссии — там без дат"}</div>`] : []), ...undated.map(bRow)];
+    const rows = [...dated.map(bRow), ...(undated.length && !guest && year === SEASON ? [`<div class="bl-sep">${dated.length ? "Раньше — по таблице Комиссии, там без дат" : "По таблице Комиссии — там без дат"}</div>`] : []), ...undated.map(bRow)];
     // на телефоне список из 47 бань занимал три экрана (05.11): первые 8, остальное — «Показать все»; на компьютере — прокрутка, как была
     const SHOW = 8, total = dated.length + undated.length;
     let cut = 0; for (let n = 0; cut < rows.length && n < SHOW; cut++) if (rows[cut].startsWith("<button")) n++;   // 8 бань, разделитель не в счёт
@@ -2231,8 +2269,8 @@
         </section>${playerType(s)}` : ""}
         ${champHtml}
         <div class="cols2">
-          <section><h3>${year === 2026 ? "Бани сезона" : year === "all" ? "Все бани" : `Бани ${year}`} · ${mine.length}</h3><div class="blist">${blist || '<span class="hint">Пока пусто</span>'}</div>
-            ${guest && mine.length && year === 2026 ? '<p class="hint" style="margin:8px 0 0">Даты походов видны участникам лиги после входа.</p>' : ""}</section>
+          <section><h3>${year === SEASON ? "Бани сезона" : year === "all" ? "Все бани" : `Бани ${year}`} · ${mine.length}</h3><div class="blist">${blist || '<span class="hint">Пока пусто</span>'}</div>
+            ${guest && mine.length && year === SEASON ? '<p class="hint" style="margin:8px 0 0">Даты походов видны участникам лиги после входа.</p>' : ""}</section>
           <section>
             <h3>География</h3>
             <p class="geo" style="margin:0 0 4px"><b>${ctry.size}</b> ${plural(ctry.size, "страна", "страны", "стран")} · <b>${regions.size}</b> ${plural(regions.size, "регион", "региона", "регионов")}</p>
@@ -2272,7 +2310,7 @@
     }
   }
   // бани участника на карте (карточка участника, профиль): остальные фильтры сбрасываем, иначе можно увидеть «Ничего не нашлось»
-  function playerOnMap(name, year = 2026) {
+  function playerOnMap(name, year = SEASON) {
     show("map"); closeBath();
     $("#q").value = ""; $("#fCountry").value = ""; $("#fPrec").value = "";
     $$("#fType button[data-t]").forEach((x) => x.setAttribute("aria-pressed", "false"));
@@ -2543,14 +2581,14 @@
     const bathIds = new Set(), regions = new Set(), countries = new Set();
     const add = (b) => { if (!b) return; bathIds.add(b.id); if (b.region) regions.add(placeKey(b)); if (b.country) countries.add(regionKey(b.country)); };
     baths.forEach((b) => b.v26?.[player] && add(b));
-    visits.filter((v) => v.status !== "rejected" && (v.player === player || v.companions.includes(player))).forEach((v) => add(byId.get(v.bathId)));
+    visits.filter((v) => inSeason(v) && v.status !== "rejected" && (v.player === player || v.companions.includes(player))).forEach((v) => add(byId.get(v.bathId)));
     return { bathIds, regions, countries };
   }
 
   // очки похода на проверке — заранее, у каждого свои (03.11, «за что очки»): как в талоне формы, но без самого этого похода
   function previewFor(v, nick) {
     const b = byId.get(v.bathId); if (!b) return null;
-    return pointsFor(b, nick, v.durs?.[nick] ?? v.dur, v.companions.length + 1, v.id, longHeld(v));
+    return pointsFor(b, nick, v.durs?.[nick] ?? v.dur, v.companions.length + 1, v.id, longHeld(v), Number(v.date.slice(0, 4)));
   }
   // на время кубка (22.11) долгая идёт в зачёт после подтверждения — срок в настройке long_confirm; подтверждает бот по ответу
   // участника на сообщение о походе через 2,5 часа (26.11) или Комиссия кнопкой
@@ -2558,16 +2596,16 @@
   const longHeld = (v) => !v.longOk && longGated(v.postedAt);
   const hasLong = (v) => [v.dur, ...Object.values(v.durs || {})].some((m) => m > 150);
   // b — баня (у новой нет id), skip — сам этот поход, если он уже в журнале, held — долгая ждёт ответа участника
-  function pointsFor(b, nick, dur, n, skip, held) {
+  function pointsFor(b, nick, dur, n, skip, held, year = SEASON) {
     const bathIds = new Set(), regions = new Set(), countries = new Set();
     const add = (x) => { if (!x) return; bathIds.add(x.id); if (x.region) regions.add(placeKey(x)); if (x.country) countries.add(regionKey(x.country)); };
-    baths.forEach((x) => x.v26?.[nick] && add(x));
-    visits.filter((w) => w.id !== skip && w.status !== "rejected" && (w.player === nick || w.companions.includes(nick))).forEach((w) => add(byId.get(w.bathId)));
+    baths.forEach((x) => countFor(x, year, nick) && add(x));
+    visits.filter((w) => Number(w.date.slice(0, 4)) === year && w.id !== skip && w.status !== "rejected" && (w.player === nick || w.companions.includes(nick))).forEach((w) => add(byId.get(w.bathId)));
     const lines = [["поход", 1]];
     if (b.t === "public") lines.push(["общественная", 1]);
     if (!bathIds.has(b.id)) lines.push(["уникальная", 1]);
     if (b.id == null) lines.push(["ультра", 1]);
-    else if (!b.n26 && !b.nHist) lines.push(["ультра?", 0]);
+    else if (!YEARS.some((y) => y <= year && countFor(b, y))) lines.push(["ультра?", 0]);
     if (b.region && b.country && !regions.has(placeKey(b))) lines.push(["новый регион", 1]);
     if (b.country && !countries.has(regionKey(b.country))) lines.push(["новая страна", 1]);
     if (dur > 150) lines.push(held ? ["долгая — после ответа", 0] : ["долгая", 1]);
@@ -2584,7 +2622,7 @@
     const base = { total: 0, week: weekOf(mskNow()), comp, dur, player, date };
     if (!b) return { ...base, empty: "Выбери баню — и талон заполнится сам" };
     if (date > mskNow()) return { ...base, empty: "Время захода ещё не наступило — поправь дату" };
-    if (date.slice(0, 4) !== "2026") return { ...base, empty: "Сезон — 2026 год: поход из другого года не засчитывается" };
+    if (date.slice(0, 4) !== String(SEASON)) return { ...base, empty: `Сезон — ${SEASON} год: поход из другого года не засчитывается` };
     const sameDay = !isNew && visits.some((v) => v.status !== "rejected" && v.bathId === b.id && v.date.slice(0, 10) === date.slice(0, 10) && (v.player === player || v.companions.includes(player)));
     const s = seasonOf(player), lines = [];
     // не блокируем: дата могла быть не та (баню кинули за прошлый день) — предупреждаем, решит Комиссия
@@ -2793,7 +2831,7 @@
     const sec = canModerate;   // Комиссия — это роль: переключатель «Режим Комиссии» убран (27.09)
     if (sec && D.live) renderSecPanel(); else $("#secPanel").innerHTML = "";
     // шапка: неделя — сколько походов и в скольких банях
-    const wk = visits.filter((v) => v.status !== "rejected" && (v.week ?? weekOf(v.posted || v.date)) === curWeek);
+    const wk = visits.filter((v) => inSeason(v) && v.status !== "rejected" && visitWeek(v) === curWeek);
     $("#feedWeek").innerHTML = `<b>W${curWeek}</b> · ${wk.length} ${plural(wk.length, "поход", "похода", "походов")} в ${new Set(wk.map((v) => v.bathId)).size} ${plural(new Set(wk.map((v) => v.bathId)).size, "бане", "банях", "банях")} за неделю`;
     const nPending = visits.filter((v) => v.status === "pending").length;
     $$("#feedFilter button").forEach((b) => {
@@ -2830,9 +2868,9 @@
       : new Date(d + "T12:00:00Z").toLocaleDateString("ru-RU", { day: "numeric", month: "long", ...(d.slice(0, 4) !== today.slice(0, 4) ? { year: "numeric" } : {}), timeZone: "UTC" });
     // итоги недели — когда бот запостил их в чат; только во «Все» и не глубже самого старого похода в ленте
     const oldest = visits.reduce((m, v) => (v.date < m ? v.date : m), "9");
-    const weeks = feedFilter === "all" ? weekPosts.map((w) => ({ kind: "week", w: w.week, rows: weekRows(w.week), at: mskIso(w.at) })).filter((e) => e.rows.length && e.at >= oldest) : [];
+    const weeks = feedFilter === "all" ? weekPosts.map((w) => ({ kind: "week", w: w.week, year: w.season, rows: w.season < SEASON ? weekRows(w.week, w.rows || [], w.week + 1) : weekRows(w.week), at: mskIso(w.at) })).filter((e) => e.rows.length && e.at >= oldest) : [];
     // итоги туров кубка — когда их приняла Комиссия; там же, где итоги недели
-    const cups = feedFilter === "all" ? (cup?.history || []).map((h) => ({ kind: "cup", h, at: mskIso(h.accepted_at) })).filter((e) => e.at >= oldest) : [];
+    const cups = feedFilter === "all" ? (data.cup?.history || []).map((h) => ({ kind: "cup", h, at: mskIso(h.accepted_at) })).filter((e) => e.at >= oldest) : [];
     const entries = [...shown.map((v) => ({ kind: "visit", v, at: v.date })), ...loose.map((r) => ({ kind: "rate", r, at: mskIso(r.at) })), ...weeks, ...cups]
       .sort((a, b) => b.at.localeCompare(a.at));
     const days = [];
@@ -2885,7 +2923,7 @@
       const rep = repeatOf(v);
       const pts = who.map((n) => v.pts?.[n] != null ? `<span class="f-pt">${esc(n)} <b>+${fmt(v.pts[n])}</b></span>` : "").join("");
       return `<article class="post f-pending">
-        <div class="f-head">${stack(who)}<div class="f-who"><b>${esc(who.length > 2 ? `${who[0]}, ${who[1]} и ещё ${who.length - 2}` : who.join(" и "))}</b><small>${time(v.date)} · W${v.week ?? weekOf(v.posted || v.date)}${v.enteredBy ? ` · внёс ${esc(v.enteredBy)}` : ""}</small></div><span class="status pending">на проверке</span></div>
+        <div class="f-head">${stack(who)}<div class="f-who"><b>${esc(who.length > 2 ? `${who[0]}, ${who[1]} и ещё ${who.length - 2}` : who.join(" и "))}</b><small>${time(v.date)} · W${visitWeek(v)}${v.enteredBy ? ` · внёс ${esc(v.enteredBy)}` : ""}</small></div><span class="status pending">на проверке</span></div>
         <a class="f-bath" href="#map" data-bath="${v.bathId}">${b ? tdot(b.t) : ""}<span><b>${esc(b?.name || v.bathName || "баня")}</b><small>${[b && esc(where(b)), durLabel(v), v.companions.length && "компания"].filter(Boolean).join(" · ")}</small></span></a>
         ${pts ? `<div class="f-pts">${pts}</div>` : `<div class="f-why">${who.map((n) => { const r = previewFor(v, n); return r ? `<div class="f-why-row"><b>${esc(n)}</b><b class="f-why-pts">+${r.total}</b><small>${r.lines.map(([t, k]) => k ? `${t}${k > 1 ? ` ${k}` : ""}` : t).join(" · ")}</small></div>` : ""; }).join("")}</div>`}
         ${longLine(v, "div")}
@@ -2904,8 +2942,8 @@
         const total = e.rows.reduce((a, r) => a + r.baths, 0), medal = ["🥇", "🥈", "🥉"];
         const top = [...new Set(e.rows.map((r) => r.place))].slice(0, 3).map((pl, i) => { const g = e.rows.filter((r) => r.place === pl);
           return `<span class="f-pt">${medal[i]} ${g.map((r) => esc(r.name)).join(", ")} · ${g[0].baths} ${plural(g[0].baths, "баня", "бани", "бань")}${g[0].pts ? ` <b>+${fmt(g[0].pts)}</b>` : ""}</span>`; }).join("");
-        return `<div class="frow f-week"><span class="f-week-ic" aria-hidden="true">🏆</span><div class="f-main"><a class="f-title" href="#table" data-week="${e.w}">Итоги недели W${e.w}</a>
-          <small>${weekRange(e.w)} · ${total} ${plural(total, "поход", "похода", "походов")} от ${e.rows.length} ${plural(e.rows.length, "участника", "участников", "участников")}</small>
+        return `<div class="frow f-week"><span class="f-week-ic" aria-hidden="true">🏆</span><div class="f-main"><a class="f-title" href="#table" data-week="${e.w}" data-year="${e.year}">Итоги недели W${e.w}</a>
+          <small>${weekRange(e.w, e.year)} · ${total} ${plural(total, "поход", "похода", "походов")} от ${e.rows.length} ${plural(e.rows.length, "участника", "участников", "участников")}</small>
           <div class="f-split f-week-top">${top}</div></div></div>`;
       }
       if (e.kind === "cup") {
@@ -2949,7 +2987,7 @@
     const fph = e.target.closest("[data-fph]"); if (fph) { const [vid, i] = fph.dataset.fph.split(":"); return openPhotos(feedPhotos[vid] || [], +i); }   // длинный отзыв — две строки, нажал — целиком
     const ok = e.target.closest("[data-ok]")?.dataset.ok, no = e.target.closest("[data-no]")?.dataset.no, bl = e.target.closest("[data-bath]");
     const ed = e.target.closest("[data-edit]")?.dataset.edit, ph = e.target.closest("[data-addph]")?.dataset.addph;
-    const wl = e.target.closest("[data-week]"); if (wl) { e.preventDefault(); viewWeek = +wl.dataset.week; return window.openWeekly(); }
+    const wl = e.target.closest("[data-week]"); if (wl) { e.preventDefault(); return window.openWeekly(+wl.dataset.year, +wl.dataset.week); }
     const cr = e.target.closest("[data-cup-res]"); if (cr) { e.preventDefault(); cupRound = +cr.dataset.cupRes; return show("cup"); }
     const co = e.target.closest("[data-cmt-open]"), cd = e.target.closest("[data-cmt-del]");
     if (co) { cmtOpen = +co.dataset.cmtOpen; cmtDraft = ""; renderFeed(); return $(`[data-cmt-form="${cmtOpen}"] input`)?.focus(); }
@@ -2996,6 +3034,7 @@
   async function refreshData() {
     if (!D.live) return;
     const fresh = await D.load();
+    if (fresh.season && fresh.season !== SEASON) return location.reload();
     standings.splice(0, standings.length, ...fresh.standings);
     const freshIds = new Set(fresh.baths.map((b) => b.id));
     for (let i = baths.length - 1; i >= 0; i--) if (!freshIds.has(baths[i].id)) { byId.delete(baths[i].id); baths.splice(i, 1); }
@@ -3006,9 +3045,16 @@
         lat: nb.lat, lng: nb.lng, precision: nb.precision, status: nb.status, isNew: nb.isNew, closed_on: nb.closed_on, cup_ok: nb.cup_ok });
       hydrate(b);
     }
+    // После решения по декабрьской заявке заново берём итоги прошлого года.
+    if (SEASON > 2026 && archive[SEASON - 1]) {
+      delete archive[SEASON - 1];
+      seasonsAsked = false;
+      if (past?.season === SEASON - 1) await setSeason(SEASON - 1);
+    }
     visits = fresh.visits;
     weekPosts = fresh.weekPosts || [];
-    cup = fresh.cup?.teams?.length ? fresh.cup : null; longGate = fresh.cup?.gate || null; cupVisits = {};
+    data.cup = fresh.cup;
+    cup = cupForSeason(fresh.cup); longGate = fresh.cup?.gate || null; cupVisits = {};
     Object.keys(reviews).forEach((k) => delete reviews[k]); Object.assign(reviews, fresh.reviews);
     Object.keys(prices).forEach((k) => delete prices[k]); Object.assign(prices, fresh.prices);
     Object.keys(beerPrices).forEach((k) => delete beerPrices[k]); Object.assign(beerPrices, fresh.beerPrices);
@@ -3199,8 +3245,11 @@
       if (typed.entered) $("#eEntered").value = typed.entered;
       if (typed.posted) $("#ePosted").value = typed.posted;
       if (typed.reason != null && $("#eReason")) $("#eReason").value = typed.reason;
-      const weekHint = () => ($("#eWeek").textContent = $("#ePosted").value ? `неделя W${weekOf($("#ePosted").value)}` : "");
-      weekHint(); $("#ePosted").oninput = weekHint;
+      const weekHint = () => {
+        const date = $("#eEntered").value, posted = $("#ePosted").value;
+        $("#eWeek").textContent = date && posted ? `неделя W${visitWeek({ date, posted })} · ${date.slice(0, 4)}` : "";
+      };
+      weekHint(); $("#ePosted").oninput = $("#eEntered").oninput = weekHint;
       $("#eBathChange").onclick = () => { $("#eBathBox").hidden = false; $("#eBathQ").focus(); };
       $("#eBathQ").oninput = () => {
         const q = $("#eBathQ").value.trim().toLowerCase(), sg = $("#eSuggest");
@@ -3626,7 +3675,7 @@
   // ---------- справочник бань — только Комиссии ----------
   // Все бани лиги: тип (меняется прямо здесь), где, сколько походов и кто где был — по нику, сколько раз за все годы
   // (выделены, кто был в 2026). Просьба Витька, 02.10: «список всех бань, где смотреть, с отметками, кто где был».
-  // Фильтры: поиск (название, место, ник), страна, тип, были/не были в 2026, без региона; сортировка — по заголовку.
+  // Фильтры: поиск (название, место, ник), страна, тип, были/не были в этом сезоне, без региона; сортировка — по заголовку.
   // Тип поменяли — таблица пересчитается (recomputeSoon), сообщения бота о походах в эту баню обновит триггер в базе.
   const DIR_PAGE = 150, DIR_WHO = 4;
   let dirLimit = DIR_PAGE, dirSort = { key: "all", dir: -1 };
@@ -3639,7 +3688,7 @@
     return Object.entries(all).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0], "ru"));
   }
   const DIR_COLS = [
-    ["name", "Баня"], ["type", "Тип"], ["country", "Страна"], ["region", "Регион"], ["n26", "2026", "num"], ["all", "Всего", "num"], ["who", "Кто был"],
+    ["name", "Баня"], ["type", "Тип"], ["country", "Страна"], ["region", "Регион"], ["n26", String(SEASON), "num"], ["all", "Всего", "num"], ["who", "Кто был"],
   ];
   // пустые страна/регион — в конце при любом направлении: «\uffff» сортируется после букв
   const dirKey = {
@@ -3677,7 +3726,7 @@
           <td><label class="dir-pill t-${b.t}"><i class="dir-dot"></i><select data-dirtype="${b.id}" aria-label="Тип бани «${esc(b.name)}»">${b.t === "unknown" ? '<option value="" selected>не указан</option>' : ""}${Object.entries(TYPE_CHOICE).map(([k2, l]) => `<option value="${k2}" ${b.t === k2 ? "selected" : ""}>${l}</option>`).join("")}</select></label></td>
           <td class="dir-country" title="${esc(b.country || "")}">${b.country ? esc(b.country) : '<span class="hint">—</span>'}</td>
           <td class="dir-region" title="${esc(b.region || "")}">${b.region ? esc(b.region) : '<span class="hint">—</span>'}</td>
-          <td class="num" data-label="в 2026">${b.n26 || '<span class="hint">—</span>'}</td><td class="num" data-label="всего">${b.nAll || '<span class="hint">—</span>'}</td>
+          <td class="num" data-label="в ${SEASON}">${b.n26 || '<span class="hint">—</span>'}</td><td class="num" data-label="всего">${b.nAll || '<span class="hint">—</span>'}</td>
           <td class="dir-who" title="${esc(who.map(([n, c]) => `${n} ${c}`).join(", "))}"><div class="who-line"><span class="who-list">${list.map(([n, c]) => `<span class="who-n ${b.v26?.[n] ? "now" : ""}">${esc(n)}${c > 1 ? ` <i>${c}</i>` : ""}</span>`).join('<span class="sep">·</span>')}${!who.length ? '<span class="hint">—</span>' : ""}</span>`
           + `${who.length > DIR_WHO ? `<button type="button" class="linkbtn dir-more" data-dirwho="${b.id}">${open ? "свернуть" : `+${who.length - DIR_WHO}`}</button>` : ""}</div></td>
         </tr>`;
@@ -4095,7 +4144,7 @@
   function catOurs(p, b) {
     if (!b) return `<div class="cat-ours"><span class="cat-lbl">У нас</span> баню удалили из лиги</div>`;
     const who = dirWho(b), more = who.length > 6 ? ` и ещё ${who.length - 6}` : "";
-    const visits = b.nAll ? `${b.nAll} ${plural(b.nAll, "поход", "похода", "походов")}${b.n26 ? `, в 2026 — ${b.n26}` : ""}` : "походов нет";
+    const visits = b.nAll ? `${b.nAll} ${plural(b.nAll, "поход", "похода", "походов")}${b.n26 ? `, в ${SEASON} — ${b.n26}` : ""}` : "походов нет";
     const pt = (!catRaw(b) ? "точки нет" : `точка ${PREC_RU[b.precision || "exact"] || "примерная"}`) + (b.closed_on ? ` · закрыта с ${closedWhen(b)}` : "");
     return `<div class="cat-ours"><span class="cat-lbl">У нас</span><div><b>${esc(b.name)}</b> · ${esc(TYPE_LABEL[b.t] || "")} · ${esc(where(b))} · ${pt} · ${visits}
       ${who.length ? `<div class="cat-who">Были: ${who.slice(0, 6).map(([n, k]) => `${esc(n)}${k > 1 ? ` ${k}` : ""}`).join(", ")}${more}</div>` : ""}</div></div>`;
