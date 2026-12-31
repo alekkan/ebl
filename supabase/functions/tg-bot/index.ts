@@ -17,7 +17,7 @@ import { askKb, askText } from "../_shared/cup-text.ts";
 import { placePatch } from "../_shared/place.ts";
 import { requestPoint } from "../_shared/point-request.ts";
 import { greetLine } from "../_shared/greetings.ts";
-import { TELEGRAM_API } from "../_shared/hosts.ts";
+import { TELEGRAM_API, YANDEX_S3 } from "../_shared/hosts.ts";
 import { longGated } from "../_shared/scoring.js";
 
 const TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
@@ -993,19 +993,87 @@ const repeatLine = (names: string[]) => names.length ? `\n⚠️ Похоже н
 // «Долгая была?», ответ на него, решение Комиссии. Ответ на вопрос — ответом на саму карточку или кнопкой.
 const GEO_ASK = "📍 Точной точки на карте нет — ответь на эту карточку ссылкой из Яндекс/Google Карт, адресом или геопозицией. Необязательно.";
 const GEO_RETRY = "📍 Не нашёл, где это. Ответь на карточку ссылкой, где на карте видна точка, адресом с номером дома или геопозицией.";
-async function refreshCard(visitId: number, geoRetry = false): Promise<boolean> {
-  const { data: p } = await sb.from("bot_posts").select("chat_id, card_msg, card_text, geo_msg, ask_msg, long_note, verdict_text, league_chat, league_msg, league_head").eq("visit_id", visitId).maybeSingle();
+// У Telegram одна фотография на сообщение. Стрелки меняют её в той же карточке для всего чата.
+type PhotoTurn = { chat: number; msg: number; id: number };
+function photoCaption(text: string) {
+  if (text.length <= 1024) return { caption: text, parse_mode: "HTML" };
+  // При длинной компании сохраняем начало и решение с очками, не режем HTML посередине тега.
+  const plain = text.replace(/<[^>]+>/g, "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+  return { caption: plain.length <= 1024 ? plain : plain.slice(0, 495).replace(/[\uD800-\uDBFF]$/, "") +
+    "\n…\n" + plain.slice(-520).replace(/^[\uDC00-\uDFFF]/, "") };
+}
+
+async function editVisitCard(visitId: number, p: Any, chat: number, msg: number, text: string, kb: Any[][], turn?: PhotoTurn) {
+  const { data: photos, error } = await sb.from("visit_photos").select("id, key, oud_pending")
+    .eq("visit_id", visitId).eq("source", "site").eq("ready", true).eq("hidden", false)
+    .not("oud_pending", "is", null).order("id");
+  if (error) return false;
+  if (!photos.length && p.oud_photo_id == null) {
+    if (!turn) await edit(chat, msg, text, kb);
+    return !turn;
+  }
+  if (chat >= 0 || chat !== Number(await setting("league_chat"))) {
+    if (!turn && p.oud_photo_id == null) await edit(chat, msg, text, kb);
+    return false;
+  }
+  // При дозагрузке открываем первый новый снимок. Решение Комиссии оставляет выбранный.
+  const wanted = turn?.id ?? photos.find((ph) => ph.oud_pending)?.id ?? p.oud_photo_id;
+  const selected = photos.findIndex((ph) => ph.id === wanted);
+  if (turn && (selected < 0 || turn.chat !== chat || turn.msg !== msg)) return false;
+  const i = Math.max(0, selected), photo = photos[i], n = photos.length;
+  const controls = [...kb];
+  if (n > 1) {
+    const go = (step: number) => `oph:${visitId}:${photos[(i + step + n) % n].id}`;
+    controls.push([btn("‹ Назад", go(-1)), btn(`📷 ${i + 1} / ${n}`, go(0)), btn("Дальше ›", go(1))]);
+  }
+  const target = { chat_id: chat, message_id: msg, reply_markup: { inline_keyboard: controls } };
+  const caption = photoCaption(text);
+  // Убрать медиа совсем Telegram не даёт. Если скрыли последний снимок, заменяем его значком лиги.
+  const id = photo?.id ?? 0;
+  const media = photo ? `${YANDEX_S3}/${Deno.env.get("PHOTOS_BUCKET") || "ebl-photos"}/${photo.key}.jpg`
+    : new URL("icon-180.png", SITE).href;
+  const result = id === p.oud_photo_id
+    ? await tg("editMessageCaption", { ...target, ...caption })
+    : await tg("editMessageMedia", { ...target, media: { type: "photo", media, ...caption } });
+  if (!result.ok && !result.description?.includes("message is not modified")) {
+    // Если Telegram не скачал фото, оставляем решение в исходной карточке. Повторит sweep.
+    if (!turn && p.oud_photo_id == null) await edit(chat, msg, text, kb);
+    return false;
+  }
+  const saved = id !== p.oud_photo_id
+    ? await sb.from("bot_posts").update({ oud_photo_id: id }).eq("visit_id", visitId).select("card_text, verdict_text, long_note").maybeSingle()
+    : null;
+  if (saved?.error) return false;
+  const pending = photos.filter((ph) => ph.oud_pending).map((ph) => ph.id);
+  if (pending.length) await sb.from("visit_photos").update({ oud_pending: false }).in("id", pending);
+  // Пока Telegram скачивал файл, Комиссия могла успеть засчитать поход. Вернём актуальную подпись.
+  const latest = saved?.data;
+  if (latest && (latest.card_text !== p.card_text || latest.verdict_text !== p.verdict_text || latest.long_note !== p.long_note)) {
+    await refreshCard(visitId);
+  }
+  return true;
+}
+
+async function refreshCard(visitId: number, geoRetry = false, turn?: PhotoTurn): Promise<boolean> {
+  const { data: p } = await sb.from("bot_posts").select("chat_id, source_msg, card_msg, card_text, geo_msg, ask_msg, long_note, verdict_text, league_chat, league_msg, league_head, oud_photo_id").eq("visit_id", visitId).maybeSingle();
   if (!p?.card_msg || !p.card_text) return false;
   // долгую отметили после отправки — про подтверждение сказано в long_note; «подтверждена» пишем в любом случае
   // подтвердил ответ участника — об этом сама long_note (LONG_PROOF), отдельной строки не нужно
   const state = await longHint(visitId), hint = p.long_note?.startsWith(LONG_PROOF) ? null : state === "ok" || !p.long_note ? state : null;
-  if (p.league_msg) await edit(p.league_chat, p.league_msg, leagueText({ ...p, long_hint: hint && (hint === "ok" ? LONG_HINT.ok : LONG_HINT.copy) }));
+  if (p.league_msg) {
+    const copy = leagueText({ ...p, long_hint: hint && (hint === "ok" ? LONG_HINT.ok : LONG_HINT.copy) });
+    const ok = await editVisitCard(visitId, p, p.league_chat, p.league_msg, copy, [], turn);
+    if (turn) return ok;
+  }
   const parts = [p.card_text], kb: Any[][] = [];
   if (hint) parts.push(LONG_HINT[hint]);
   if (p.geo_msg && p.geo_msg === p.card_msg) { parts.push(geoRetry ? GEO_RETRY : GEO_ASK); kb.push([btn("🙅 Без точки", `gx:${visitId}`)]); }
   if (p.ask_msg && p.ask_msg === p.card_msg && !p.long_note) { parts.push("⏳ Прошло 2,5 часа — долгая была, больше 2,5 ч?"); kb.push(LONG_KB(visitId)[0]); }
   if (p.long_note) parts.push(p.long_note);
   if (p.verdict_text) parts.push(p.verdict_text);
+  else if (p.chat_id < 0 && p.card_msg === p.source_msg) parts.push("Ждёт Комиссию 👀");
+  if (p.chat_id < 0) return editVisitCard(visitId, p, p.chat_id, p.card_msg, parts.join("\n\n"), kb, turn);
+  if (turn) return false;
   await edit(p.chat_id, p.card_msg, parts.join("\n\n"), kb);
   return true;
 }
@@ -1141,6 +1209,9 @@ async function refreshVisit(visitId: number, forceNotes = false): Promise<boolea
     }).eq("visit_id", visitId);
     await refreshCard(visitId);
     changed = true;
+  } else if (await pendingPhotos(visitId)) {
+    // Сводка могла уже сохраниться, хотя Telegram ещё не получил фото.
+    changed = await refreshCard(visitId) || changed;
   }
   return changed;
 }
@@ -1192,6 +1263,8 @@ async function siteVisit(visitId: number): Promise<boolean> {
     }));
   };
   await Promise.all([toChat(), toCommission()]);
+  // На быстрой загрузке ?done успевает раньше поста в чате.
+  if (await pendingPhotos(visitId)) await refreshVisit(visitId);
   return true;
 }
 
@@ -1893,9 +1966,11 @@ async function respond(url: URL, key: string, work: () => Promise<unknown>): Pro
 async function sweep(): Promise<number> {
   const since = new Date(Date.now() - 14 * 60e3).toISOString(), until = new Date(Date.now() - 60e3).toISOString();
   const one = (x: Any) => (Array.isArray(x) ? x[0] : x) ?? null;
-  const [{ data: fresh }, { data: judged }] = await Promise.all([
+  const [{ data: fresh }, { data: judged }, { data: pending }] = await Promise.all([
     sb.from("visits").select("id, bot_posts(visit_id)").eq("source", "site").eq("status", "pending").gte("created_at", since).lte("created_at", until),
     sb.from("visits").select("id, status, source, bot_posts(announced)").in("status", ["ok", "rejected"]).gte("moderated_at", since).lte("moderated_at", until),
+    sb.from("visit_photos").select("visit_id").eq("oud_pending", true).eq("hidden", false)
+      .gte("created_at", since).lte("created_at", until).limit(100),
   ]);
   let n = 0;
   for (const v of (fresh ?? []) as Any[]) if (!one(v.bot_posts) && await siteVisit(v.id)) n++;
@@ -1903,6 +1978,7 @@ async function sweep(): Promise<number> {
     const bp = one(v.bot_posts);
     if ((bp ? bp.announced !== v.status : v.source === "site") && await announce(v.id)) n++;
   }
+  for (const id of new Set((pending ?? []).map((p) => p.visit_id))) await refreshVisit(id);
   return n;
 }
 
@@ -1945,7 +2021,10 @@ async function addPhoto(msg: Any, playerId: string, to: { visitId?: number | nul
 }
 const photoLine = (n: number) => (n ? `\n📷 ${n} фото` : "");
 const photoCount = async (visitId: number) =>
-  (await sb.from("visit_photos").select("id", { count: "exact", head: true }).eq("visit_id", visitId).eq("hidden", false)).count ?? 0;
+  (await sb.from("visit_photos").select("id", { count: "exact", head: true }).eq("visit_id", visitId)
+    .eq("hidden", false).or("source.eq.bot,ready.eq.true")).count ?? 0;
+const pendingPhotos = async (visitId: number) =>
+  !!(await sb.from("visit_photos").select("id").eq("visit_id", visitId).eq("oud_pending", true).eq("hidden", false).limit(1)).data?.length;
 const draftPhotos = async (tgId: number, draft: number) =>
   (await sb.from("visit_photos").select("id", { count: "exact", head: true }).eq("tg_from", tgId).eq("draft_msg", draft).is("visit_id", null)).count ?? 0;
 function dropDraftPhotos(tgId: number) { return sb.from("visit_photos").delete().eq("tg_from", tgId).is("visit_id", null); }
@@ -2246,6 +2325,14 @@ async function onCallback(cq: Any) {
   if (data.startsWith("lg:") || data.startsWith("lx:")) return decideLogin(cq, data.slice(3), data.startsWith("lg:"));
   const acc = await whoIs(tgId);
   const me = acc?.players as Any;
+  const turn = /^oph:(\d+):(\d+)$/.exec(data);
+  if (turn) {
+    if (!me || !cq.message) return answer(cq.id, "Фото доступны участникам лиги");
+    const shown = await refreshCard(Number(turn[1]), false, {
+      chat: cq.message.chat.id, msg: cq.message.message_id, id: Number(turn[2]),
+    });
+    return answer(cq.id, shown ? undefined : "Не удалось показать фото");
+  }
   if (data.startsWith("lk:")) {
     await answer(cq.id, "Долгую подтверждает ответ участника на сообщение о походе");
     if (me?.is_commission) await refreshVisit(Number(data.slice(3)), true);   // убираем кнопку в старых уведомлениях

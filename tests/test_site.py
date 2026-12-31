@@ -755,6 +755,7 @@ with sync_playwright() as pw:
         s.page.wait_for_timeout(500)
         check("строка «Когда зашёл»: «Сегодня, ЧЧ:ММ · МСК · W…»", s.js("() => /^Сегодня, \\d\\d:\\d\\d$/.test(document.getElementById('vWhenTxt').innerText) && /МСК · W\\d+/.test(document.getElementById('vWeekHint').innerText)"))
         check("выбранное фото — плиткой рядом с камерой", s.js("() => document.querySelectorAll('#vPhotosPrev img').length === 1"))
+        check("перед отправкой видно, что фото попадёт в ОУД", "ОУД" in s.page.inner_text("#vPhotosState"))
         check("очки по людям: «Ты +N …» и у попутчика своя строка",
               s.js(f"() => {{ const r = [...document.querySelectorAll('#calc .t-who')].map((x) => x.querySelector('b').innerText + ' ' + x.querySelector('em').innerText); return r.length === 2 && /^Ты \\+[1-9]/.test(r[0]) && r[1].startsWith('{mate} +'); }}"),
               s.js("() => document.getElementById('calc').innerText"))
@@ -779,6 +780,13 @@ with sync_playwright() as pw:
         row = ph()
         check("фото из формы похода легло в бакет и показано", row.endswith(" true site 1x1"), row)
         pk = row.split(" ")[0]
+        def in_oud():
+            return any(m == "editMessageMedia" and p["media"]["media"].endswith(f"/{pk}.jpg")
+                       and "на сайте" in p["media"]["caption"] for m, p in TELEGRAM.calls)
+        for _ in range(50):
+            if in_oud(): break
+            s.page.wait_for_timeout(300)
+        check("фото с сайта дошло до карточки похода в ОУД", in_oud())
         check("в бакете — большое и превью, кэш на год", all(TELEGRAM.s3.get(f"ebl-photos/{pk}{x}.jpg", {}).get("cache", "").endswith("immutable") for x in ("", "_s")),
               {k: v.get("cache") for k, v in TELEGRAM.s3.items() if pk in k})
         check("загрузка — без ошибок в консоли", not s.errors, s.errors[:3])
@@ -897,6 +905,18 @@ with sync_playwright() as pw:
         g.close()
         s.view("feed")
         check("в ленте у своего похода — «📷 Фото»", s.js(f"() => !!document.querySelector('#feed [data-addph=\"{vid}\"]')"))
+        with s.page.expect_file_chooser() as picker:
+            s.page.locator(f'#feed [data-addph="{vid}"]').first.click()
+        picker.value.set_files([{"name": f"par{i}.jpg", "mimeType": "image/jpeg", "buffer": large_jpeg} for i in range(2)])
+        card_id = int(sql(f"select card_msg from bot_posts where visit_id = {vid}"))
+        def has_three():
+            return any(m == "editMessageMedia" and p["message_id"] == card_id
+                       and any("2 / 3" in btn["text"] for line in p["reply_markup"]["inline_keyboard"] for btn in line)
+                       for m, p in TELEGRAM.calls)
+        for _ in range(60):
+            if has_three(): break
+            s.page.wait_for_timeout(300)
+        check("два фото из ленты дополнили ту же карточку, старые снимки в ОУД не попали", has_three())
         s.view("map")
         # отзывы: второй не затирает первый, свой можно удалить
         s.view("map"); s.page.fill("#q", "Василевские"); s.page.wait_for_timeout(300)
@@ -1548,6 +1568,7 @@ with sync_playwright() as pw:
         s.page.keyboard.press("ArrowLeft")
         s.page.click("#rateSave"); s.page.wait_for_selector("#rateRv", timeout=8000)
         check("оценка в базе, дальше — цена, отзыв и фото по желанию", sql(f"select overall from bath_ratings where visit_id = {rtv}") == "4.00")
+        check("на странице оценки у фото есть предупреждение об ОУД", "ОУД" in s.page.inner_text("#rateRv .thx-photos"))
         check("экран после оценки на одном экране: цены входа и пива рядом, валюта по стране (₽), кнопка видна",
               s.js("() => !!document.getElementById('rateBeer') && document.getElementById('rateCur').value === 'RUB'"
                    " && document.querySelector('#rateRv button[type=submit]').getBoundingClientRect().bottom <= innerHeight"))

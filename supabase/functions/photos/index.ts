@@ -76,14 +76,19 @@ async function slots(aws: AwsClient, player: string, body: { visit_id?: unknown;
 }
 
 // браузер залил: фото показываем, только если в бакете лежат оба файла — большой и превью
-async function markReady(aws: AwsClient, player: string, body: { ids?: unknown }) {
+async function markReady(aws: AwsClient, player: string, body: { ids?: unknown; oud?: boolean }) {
   const ids = (Array.isArray(body.ids) ? body.ids : []).map(Number).filter(Boolean).slice(0, PER_CALL);
   const { data: rows } = await sb.from("visit_photos").select("id, key")
     .in("id", ids.length ? ids : [0]).eq("added_by", player).eq("source", "site").eq("ready", false);
   const there = async (name: string) => (await aws.fetch(`${S3}/${BUCKET}/${name}`, { method: "HEAD" })).ok;
   const ready: number[] = [];
   for (const r of rows ?? []) if (await there(`${r.key}.jpg`) && await there(`${r.key}_s.jpg`)) ready.push(r.id);
-  if (ready.length) await sb.from("visit_photos").update({ ready: true }).in("id", ready);
+  if (ready.length) {
+    // Повтор ?done или старая вкладка не должны заново публиковать готовые фото.
+    const { error } = await sb.from("visit_photos").update({ ready: true, oud_pending: body.oud === true ? true : null })
+      .in("id", ready).eq("added_by", player).eq("source", "site").eq("ready", false);
+    if (error) return json({ error: "Не удалось подтвердить загрузку фото" }, 500);
+  }
   return json({ ready });
 }
 

@@ -1511,7 +1511,11 @@
     if (!v) return;
     const inp = document.createElement("input");
     inp.type = "file"; inp.accept = "image/*"; inp.multiple = true;
-    inp.onchange = () => inp.files.length && uploadPhotos(v.id, v.bathId, [...inp.files]);
+    inp.onchange = () => {
+      if (inp.files.length && confirm("Добавить фото к походу? Бот покажет их и в чате ОУД.")) {
+        uploadPhotos(v.id, v.bathId, [...inp.files]);
+      }
+    };
     inp.click();
   }
 
@@ -2374,7 +2378,7 @@
     photoUrls = files.slice(0, 10).map((f) => URL.createObjectURL(f));
     $("#vPhotosPrev").innerHTML = photoUrls.map((u) => `<img src="${u}" alt="">`).join("");
     const n = files.length;
-    $("#vPhotosState").textContent = n ? (n > 10 ? "возьмём первые 10" : `${n} фото · загрузятся после отправки`) : PHOTOS_HINT;
+    $("#vPhotosState").textContent = n ? `${n > 10 ? "Первые 10" : n} фото · после отправки на сайте и в чате ОУД` : PHOTOS_HINT;
   }
   $("#vPhotos").addEventListener("change", () => photoPrev([...$("#vPhotos").files]));
   function setDur(m) {
