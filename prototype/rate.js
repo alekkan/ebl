@@ -172,7 +172,8 @@
         <div class="thx-sec"><span>Отзыв <small id="rateRvNote">по желанию</small></span>
           <textarea id="rateText" class="inp" rows="3" placeholder="Какой пар, веники, купель, кухня…" aria-label="Отзыв"></textarea></div>
         ${visit ? `<div class="thx-photos"><span class="rate-photos" id="ratePhotoPrev"></span>
-          <label class="btn rate-add"><input type="file" id="ratePhotos" accept="image/*" multiple hidden>${icon("plus")}<span>Фото</span></label></div>` : ""}
+          <label class="btn rate-add"><input type="file" id="ratePhotos" accept="image/*" multiple hidden>${icon("plus")}<span>Фото</span></label>
+          <small>Бот покажет фото и в чате ОУД</small></div>` : ""}
         <div class="rate-foot"><button class="cta" type="submit">${icon("check")}<span>Готово</span></button></div>
       </form>`;
     // уже писал отзыв об этой бане (02.11) — он в поле, сохранение его правит, а не добавляет второй

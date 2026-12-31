@@ -541,7 +541,7 @@ window.EBLData = (() => {
         try { await put(p.put, items[i].big.blob); await put(p.put_s, items[i].small.blob); done.push(p.id); } catch { /* это фото не легло */ }
         progress?.(i + 1);
       }
-      return done.length ? (await call("done", { ids: done })).ready.length : 0;
+      return done.length ? (await call("done", { ids: done, oud: true })).ready.length : 0;
     },
     // точка бани по ссылке на карту или координатам — разбирает edge-функция (короткие ссылки раскрываются там)
     async findLocation(input) {

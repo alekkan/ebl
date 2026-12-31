@@ -1777,7 +1777,7 @@ path.rd-link { stroke: var(--t-spa); fill: none; opacity: .8; }
 .f-rchip .fan { width: 15px; height: 13px; }
 .f-rate .f-rates { margin-top: 6px; }
 /* фото похода в строке ленты — лентой превью */
-.f-photos { display: flex; gap: 4px; margin-top: 6px; overflow-x: auto; scrollbar-width: none; }
+.f-photos { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .f-ph { flex: none; width: 64px; height: 64px; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--panel-2); cursor: pointer; font-weight: 700; color: var(--ink-2); }
 .f-ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
 

@@ -232,10 +232,56 @@ check("потерянное уведомление (поход с сайта б�
       and sum(1 for m, p in TELEGRAM.calls[seen_sw:] if m == "sendMessage" and "Поход с сайта" in (p.get("text") or "")) >= 1, sw)
 check("…повторная проверка ничего не дублирует", req("POST", "/functions/v1/tg-bot?sweep=1", {})[1].get("sent") == 0)
 sql(f"delete from visits where id = {vbg}")
+print("Фотографии с сайта в одной карточке ОУД")
+oud = int(sql("select value #>> '{}' from settings where key = 'league_chat'"))
+oud_msg = int(sql(f"select card_msg from bot_posts where visit_id = {vid}"))
+start_ph = len(TELEGRAM.calls)
+def card_edits(method):
+    return [p for m, p in TELEGRAM.calls[start_ph:] if m == method and p.get("chat_id") == oud and p.get("message_id") == oud_msg]
+
+def wait_photo(test):
+    for _ in range(60):
+        if test(): return True
+        time.sleep(0.25)
+    return False
+
+def switch_photo(data, msg):
+    update = {"update_id": 8031, "callback_query": {"id": "turn", "from": {"id": ME, "first_name": "Леха"},
+              "message": {"chat": {"id": oud, "type": "supergroup"}, "message_id": msg}, "data": data}}
+    assert req("POST", "/functions/v1/tg-bot", update, headers={"X-Telegram-Bot-Api-Secret-Token": WEBHOOK_SECRET})[0] == 200
+
+sql(f"""insert into visit_photos(visit_id,added_by,source,ready,hidden)
+    select id,created_by,'site',i=1,i=2 from visits cross join generate_series(1,6) i where id={vid}""")
+pics = sql(f"select id||'|'||key from visit_photos where visit_id={vid} order by id").splitlines()
+old, hidden, first, second, third, incomplete = [line.split('|') for line in pics]
+sql(f"update visit_photos set ready=true,oud_pending=true where id in ({hidden[0]},{first[0]},{second[0]},{third[0]})")
+check("пачка фото меняет исходное сообщение в ОУД, незагруженные и скрытые пропускаем",
+      wait_photo(lambda: sql(f"select count(*) from visit_photos where visit_id={vid} and oud_pending=false") == "3")
+      and len(card_edits("editMessageMedia")) == 1)
+pic = card_edits("editMessageMedia")[0]
+arrows = pic["reply_markup"]["inline_keyboard"][-1]
+check("листать можно только три новых фото, в подписи есть статус и общее число фото",
+      pic["media"]["media"].endswith(first[1] + ".jpg") and "1 / 3" in arrows[1]["text"]
+      and "Ждёт Комиссию" in pic["media"]["caption"] and "📷 4 фото" in pic["media"]["caption"], pic)
+switch_photo(arrows[-1]["callback_data"], oud_msg + 1)
+switch_photo(f"oph:{vid}:{hidden[0]}", oud_msg)
+check("подмена карточки и скрытое фото не меняют пост", len(card_edits("editMessageMedia")) == 1)
+switch_photo(arrows[-1]["callback_data"], oud_msg)
+check("стрелка меняет снимок в том же сообщении", card_edits("editMessageMedia")[-1]["media"]["media"].endswith(second[1] + ".jpg"))
+req("POST", f"/functions/v1/tg-bot?refresh={vid}", {})
+check("повторная синхронизация не публикует фото ещё раз", len(card_edits("editMessageMedia")) == 2
+      and not any(m.startswith("send") and p.get("chat_id") == oud for m, p in TELEGRAM.calls[start_ph:]))
 sql(f"update visits set status = 'rejected', moderated_by = (select id from players where nick='Леха') where id = {vid}")
 check("решение — в чат лиги, ответом на этот пост", wait_announced("rejected")
       and sql(f"select chat_id from bot_posts where visit_id = {vid}") == sql("select value #>> '{}' from settings where key = 'league_chat'"), announced())
 check("и тоже только один раз", verdict() == {"announced": False})
+check("решение Комиссии меняет подпись под выбранным фото и сохраняет стрелки",
+      wait_photo(lambda: any("Не засчитано" in p["caption"] and "2 / 3" in p["reply_markup"]["inline_keyboard"][-1][1]["text"]
+                             for p in card_edits("editMessageCaption"))))
+sql(f"update visit_photos set hidden=true where id={second[0]}")
+check("если снимок скрыли, в карточке остаются только доступные фото",
+      wait_photo(lambda: card_edits("editMessageMedia")[-1]["media"]["media"].endswith(first[1] + ".jpg")
+                 and "1 / 2" in card_edits("editMessageMedia")[-1]["reply_markup"]["inline_keyboard"][-1][1]["text"]))
 sql(f"delete from visits where id = {vid}")
 # старое решение по походу с сайта без поста: ?verdict открыт всем — повторно в чат не объявляем
 vid = sql("insert into visits (bath_id, entered_at, duration_min, created_by, status, moderated_at, created_at) select 5, now() - interval '5 hours', 120, id, "
@@ -274,6 +320,14 @@ for _ in range(20):
     if copy_edited(): break
     time.sleep(0.3)
 check("…решение Комиссии — и в копии в чате лиги", copy_edited())
+start_ph = len(TELEGRAM.calls)
+oud_msg = int(copy[1])
+sql(f"""insert into visit_photos(visit_id,added_by,source,ready,oud_pending,created_at)
+    select id,created_by,'site',true,true,now()-interval '3 minutes' from visits where id={dm}""")
+req("POST", "/functions/v1/tg-bot?sweep=1", {})
+check("после сбоя фото из ленты попадает в засчитанную копию ОУД, без дубля в личку",
+      len(card_edits("editMessageMedia")) == 1 and "Засчитано" in card_edits("editMessageMedia")[0]["media"]["caption"]
+      and not any(m == "editMessageMedia" and p["chat_id"] != league for m, p in TELEGRAM.calls[start_ph:]))
 sql(f"delete from visits where id = {dm}")
 
 print("Компания — явный выбор")

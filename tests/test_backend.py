@@ -432,6 +432,9 @@ check("чужое фото «готовым» не пометить", ph("done",
 s, d = ph("done", {"ids": [p0["id"], p1["id"]]}, shurik)
 check("показано только фото, у которого легли оба файла", s == 200 and d.get("ready") == [p0["id"]], (s, d))
 check("и только оно видно участникам", sql(f"select string_agg(id::text, ',') from visit_photos where visit_id = {vid} and ready") == str(p0["id"]))
+check("повтор ?done не отправляет в ОУД фото со старой страницы или без файлов",
+      ph("done", {"ids": [p0["id"], p1["id"]], "oud": True}, shurik)[1].get("ready") == []
+      and sql(f"select count(*) from visit_photos where visit_id = {vid} and oud_pending is not null") == "0")
 sql(f"delete from visit_photos where visit_id = {vid}")
 
 # убираем за собой: иначе следующий прогон упрётся в «одна баня в сутки»
