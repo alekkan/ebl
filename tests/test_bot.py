@@ -331,6 +331,10 @@ check("после сбоя фото из ленты попадает в засч
 sql(f"delete from visits where id = {dm}")
 
 print("Компания — явный выбор")
+# В начале сезона лидеров может ещё не быть. Два реальных кандидата из недавнего совместного похода.
+recent = sql("insert into visits (bath_id, entered_at, duration_min, status, created_by) "
+             "select 3, now() - interval '3 days', 120, 'ok', id from players where nick='Леха' returning id").splitlines()[0]
+sql(f"insert into visit_players (visit_id, player_id) select {recent}, id from players where nick in ('Леха', 'Ден', 'Фил')")
 den = sql("select id from players where nick = 'Ден'")
 state = lambda who=ME: json.loads(sql(f"select state from bot_sessions where tg_id = {who}") or "null") or {}
 st = case("@eblsu_bot Василевские 2ч", 80)
@@ -363,6 +367,8 @@ check("и можно отметить ещё кого-то — кнопки с �
 card("send", cid="n2")
 check("один человек отмечен — «В Комиссию» сразу отправляет", sql(f"select count(*) from bot_sessions where tg_id = {ME}") == "0")
 sql("delete from visits where id = (select max(v.id) from visits v join players p on p.id = v.created_by where p.nick = 'Леха' and v.source = 'bot')")
+
+sql(f"delete from visits where id={recent}")
 
 print("Цена, пиво и пасхалки")
 bath = "(select id from baths where name = 'Dublinger')"
