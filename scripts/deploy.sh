@@ -27,7 +27,7 @@ content_type() {
 }
 # версия скрипта или стиля — по типу и содержимому: не поменялись — браузер берёт файл из кэша
 # даже после следующих выкладок (кэш на год, см. ниже); поменялся — новый адрес, старое из кэша не подхватится
-ASSETS="style.css app.js db.js rate.js radar.js config.js vendor/leaflet.min.css vendor/MarkerCluster.min.css vendor/leaflet.min.js vendor/leaflet.markercluster.min.js vendor/supabase.js vendor/qrcode.js"
+ASSETS="style.css search.js app.js db.js rate.js radar.js config.js vendor/leaflet.min.css vendor/MarkerCluster.min.css vendor/leaflet.min.js vendor/leaflet.markercluster.min.js vendor/supabase.js vendor/qrcode.js"
 PAGES="index.html rate.html radar.html"
 # новый скрипт или стиль, которого нет в списке, ниже не зальётся вовсе (сайт сломается молча) — останавливаемся сразу
 for f in $(cd "$tmp" && find . -type f \( -name "*.js" -o -name "*.css" \) | sed 's#^\./##'); do

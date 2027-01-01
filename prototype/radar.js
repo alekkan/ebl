@@ -39,7 +39,7 @@
   const all = rows.map(([id, name, city, region, address, lat, lng, kind, status, index, website, mapUrl, price, bathId, note]) => {
     const p = { id, name, city, region, address, lat, lng, kind, status, index, website, mapUrl, price, bathId, note };
     p.cat = catOf(p);
-    p.hay = [name, city, region, address].filter(Boolean).join(" ").toLowerCase().replace(/ё/g, "е");
+    p.search = EBLSearch.index(name, [city, region, address], bathId);
     return p;
   });
   const count = Object.fromEntries(CAT.map(([k]) => [k, all.filter((p) => p.cat === k).length]));
@@ -94,8 +94,7 @@
     if (ring) { ring.remove(); ring = null; }
     let items, head;
     if (query) {
-      const q = query.toLowerCase().replace(/ё/g, "е").split(/\s+/).filter(Boolean);
-      items = shown().filter((p) => q.every((w) => p.hay.includes(w)));
+      items = EBLSearch.find(shown(), query, (p) => p.search);
       head = `<b>${items.length ? "Нашлось " + num(items.length) : "Ничего не нашлось"}</b>`;
     } else {
       const b = map.getBounds();

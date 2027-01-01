@@ -142,7 +142,7 @@
   const cupForSeason = (c) => c?.teams?.length && Number(c.rounds?.[0]?.starts_at?.slice(0, 4)) === SEASON ? c : null;
   $$("[data-season]").forEach((el) => el.textContent = SEASON);
   $("#dirSeason").setAttribute("aria-label", `Походы в ${SEASON}`);
-  for (const y of YEARS.slice(4)) {
+  for (const y of YEARS) {
     $("#fSeasonSeg [data-v=never]").insertAdjacentHTML("afterend", `<button type="button" data-v="${y}" aria-pressed="false">${y}</button>`);
     $("#fSeason [value=all]").insertAdjacentHTML("afterend", `<option value="${y}">Были в ${y}</option>`);
   }
@@ -160,6 +160,10 @@
   const beerPrices = data.beerPrices;
   const standings = data.standings;
   const players = data.players?.length ? data.players : standings.map((s) => s.name);
+  const search = window.EBLSearch;
+  const bathIndex = (b) => b.search;
+  const personIndex = (nick) => search.index(nick);
+  const placeIndex = (p) => search.index(p.name, [p.city, p.address, p.region, p.country], p.bath_id);
   const baths = data.baths;
   const updatedAt = D.live && standings[0]?.updatedAt ? new Date(standings[0].updatedAt).toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow" }) + " МСК" : null;
   const DATA_NOTE = updatedAt ? `обновлено ${updatedAt}` : D.live ? "пока нет засчитанных бань" : "по таблице на 25 сентября";
@@ -203,7 +207,7 @@
     b.n26 = Object.values(b.v26 || {}).reduce((a, x) => a + x, 0);
     b.nHist = Object.values(b.hist || {}).reduce((a, x) => a + x, 0);
     b.nAll = b.n26 + b.nHist;
-    b.search = [b.name, b.region, b.country].join(" ").toLowerCase();
+    b.search = search.index(b.name, [b.city, b.address, b.region, b.country], b.id);
     const c = b.lat != null ? [b.lat, b.lng, b.precision || "exact"] : null;
     if (c) {
       const [lat, lng, prec] = c;
@@ -430,6 +434,48 @@
   $("#countryList").innerHTML = countries.map((c) => `<option value="${esc(c)}">`).join("");
   $("#regionList").innerHTML = [...new Set(baths.map((b) => b.region).filter(Boolean))].map((c) => `<option value="${esc(c)}">`).join("");
   $("#fPlayer").innerHTML += [...allPlayers].sort((a, b) => a.localeCompare(b, "ru")).map((p) => `<option>${esc(p)}</option>`).join("");
+  // Оставляем системный выбор. Лупа рядом — быстрый поиск в том же списке.
+  function addFinder(sel, label) {
+    if (!sel || !window.HTMLDialogElement) return;
+    const wrap = document.createElement("div");
+    wrap.className = "choice-wrap";
+    sel.before(wrap);
+    wrap.append(sel);
+    wrap.insertAdjacentHTML("beforeend", `<button type="button" class="find-choice" aria-label="${label}" aria-haspopup="dialog">${icon("search")}</button>`);
+    $(".find-choice", wrap).onclick = () => {
+      if (sel.disabled) return;
+      const dlg = document.createElement("dialog");
+      dlg.className = "choice-search";
+      dlg.setAttribute("aria-label", label);
+      dlg.innerHTML = `<div><input autofocus type="search" class="inp" id="choiceQ" aria-label="${label}" placeholder="${label}" autocomplete="off">
+        <button type="button" class="btn" aria-label="Закрыть">${icon("close")}</button></div><div id="choiceHits"></div>`;
+      document.body.append(dlg);
+      const q = $("#choiceQ"), box = $("#choiceHits");
+      const choices = [...sel.options].filter((o) => !o.disabled && !o.hidden);
+      q.oninput = () => {
+        const rows = search.find(choices, q.value, (o) => search.index(o.label));
+        box.innerHTML = rows.map((o) => `<button type="button" data-option="${o.index}" aria-pressed="${o.selected}">${esc(o.label)}${o.selected ? icon("check") : ""}</button>`).join("") || '<p class="hint">Совпадений нет</p>';
+        box.scrollTop = 0;
+      };
+      box.onclick = (e) => {
+        const btn = e.target.closest("[data-option]");
+        if (!btn) return;
+        const opt = choices.find((o) => o.index === +btn.dataset.option);
+        if (!opt || !sel.contains(opt) || opt.disabled || sel.disabled) return;
+        dlg.close();
+        sel.value = opt.value;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      $("button", dlg).onclick = () => dlg.close();
+      dlg.onkeydown = (e) => e.stopPropagation();
+      dlg.onclose = () => dlg.remove();
+      q.oninput();
+      dlg.showModal();
+    };
+  }
+  for (const id of ["fPlayer", "vPlayer"]) addFinder($("#" + id), "Найти участника");
+  for (const id of ["fCountry", "dirCountry"]) addFinder($("#" + id), "Найти страну");
+  addFinder($("#catRegion"), "Найти регион");
   const single = (group) => group.addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     $$("button", group).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
@@ -464,7 +510,10 @@
   $("#filtReset").addEventListener("click", () => {
     $("#fSeason").value = "all"; $("#fCountry").value = ""; $("#fPlayer").value = ""; $("#fPrec").value = ""; seasonByPlayer = false; render(true);
   });
-  $("#q").addEventListener("input", () => render());
+  $("#q").addEventListener("input", () => {
+    render();
+    $("#list").scrollTop = 0;
+  });
   $("#fCountry").addEventListener("change", () => render(true));
   $("#fPlayer").addEventListener("change", () => { playerCleared(); render(true); });
   // Комиссии (18.10): бани без точки и с примерной — пройтись и поправить. Сразу «Все бани»: проверяем бани всех лет,
@@ -529,7 +578,7 @@
     if (!radarPub || !uu) return [];
     const season = $("#fSeason").value, country = $("#fCountry").value;
     if ($("#fPlayer").value || $("#fPrec").value || !["all", "never"].includes(season) || (country && country !== "Россия")) return [];
-    return radarPub.places.filter((p) => !q || `${p.name} ${p.city || ""} ${p.region || ""}`.toLowerCase().includes(q));
+    return search.find(radarPub.places, q, placeIndex);
   }
   function drawUnseen(list) {
     uuCluster.clearLayers();
@@ -552,7 +601,8 @@
       : player ? !(b.v26?.[player] > 0) : b.n26 === 0;
     const pot = player && season === "never" ? potentialFor(player) : null;
     const precOk = (b) => !prec || (prec === "none" ? !b.ll : prec === "auto" ? b.prec === "auto" : !!b.ll && b.prec !== "exact");
-    const current = !league ? [] : baths.filter((b) => (!types.size || types.has(b.t)) && (!country || b.country === country) && (!q || b.search.includes(q)) && inSeason(b) && precOk(b));
+    let current = !league ? [] : baths.filter((b) => (!types.size || types.has(b.t)) && (!country || b.country === country) && inSeason(b) && precOk(b));
+    if (q && (here || sortBy === "rating" || pot)) current = search.find(current, q, bathIndex);
     const fresh = radarShown(q);
     current.forEach((b) => {
       b._m = metric(b); b._pot = pot ? pot(b) : null;
@@ -563,6 +613,7 @@
     else if (sortBy === "rating") current.sort((a, b) => rateOfB(b) - rateOfB(a) || (ratings[b.id]?.n || 0) - (ratings[a.id]?.n || 0) || b._m - a._m);
     else if (pot) current.sort((a, b) => b._pot.length - a._pot.length || b.n26 - a.n26 || a.name.localeCompare(b.name, "ru"));
     else current.sort((a, b) => b._m - a._m || a.name.localeCompare(b.name, "ru"));
+    if (q && !here && sortBy !== "rating" && !pot) current = search.find(current, q, bathIndex);
     $("#fMe").setAttribute("aria-pressed", String(!!myNick && player === myNick));
     $("#fWhoAll").setAttribute("aria-pressed", String(!player));
     $$("#fSeasonSeg [data-v]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.v === season)));
@@ -739,7 +790,7 @@
     for (const y of Object.values(b.histBy || {})) for (const [n, k] of Object.entries(y)) allBy[n] = (allBy[n] || 0) + k;
     for (const [n, k] of Object.entries(b.v26 || {})) allBy[n] = (allBy[n] || 0) + k;
     const whoAll = Object.entries(allBy).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0], "ru")), own = ownerOf(b);
-    const years = [...hist.map(([y, n]) => [y, n]), [String(SEASON), b.n26]].filter(([, n]) => n > 0);
+    const years = [...hist.filter(([, n]) => n > 0), [String(SEASON), b.n26]];
     // карты — сразу поиском по названию; придут факты сверки — подставим их ссылки
     const qMap = encodeURIComponent([b.name, b.region || b.country].filter(Boolean).join(", "));
     const yaUrl = exact ? `https://yandex.ru/maps/?pt=${b.ll[1]},${b.ll[0]}&z=17&text=${encodeURIComponent(b.name)}` : `https://yandex.ru/maps/?text=${qMap}`;
@@ -819,12 +870,13 @@
             <small>${own.n} ${plural(own.n, "поход", "похода", "походов")} из ${b.n26} в сезоне</small></span></div>` : ""}
           ${whoAll.length ? `<div class="who" id="dWho">${whoAll.map(([p, n], i) => `<button data-player="${esc(p)}" ${i >= 6 ? "hidden" : ""}>${ava(p, "sm")}${esc(p)}${n > 1 ? `<b>×${n}</b>` : ""}</button>`).join("")}</div>`
             : `<p class="hint" style="margin:0">С 2023 года здесь никого из лиги не было — первые, кто сходит, возьмут +1 за ультрауникальную и +1 за уникальную.</p>`}
-          ${years.length ? `<button type="button" class="d-years-btn" id="dYearsBtn" aria-expanded="false" aria-controls="dYears">Походы лиги по годам: <b>${years.map(([, n]) => n).join(" → ")}</b>${icon("chev")}</button>
-          <div class="d-years" id="dYears" hidden>${years.slice().reverse().map(([y]) => {
+          ${years.length ? `<button type="button" class="d-years-btn" id="dYearsBtn" aria-expanded="false" aria-controls="dYears">Походы по годам <b>${SEASON} · ${b.n26}</b>${icon("chev")}</button>
+          <div class="d-years" id="dYears" hidden>${years.slice().reverse().map(([y, total]) => {
+            if (!total) return `<p><b>${y}</b><span class="dy-n">0</span><span>Пока без походов</span></p>`;
             // кто был в этот год (03.11, Витёк: при сверке — у кого спросить); свежие годы сверху, по пять ников
             const by = Object.entries(y === String(SEASON) ? b.v26 || {} : b.histBy?.[y] || {}).sort((a, c) => c[1] - a[1] || a[0].localeCompare(c[0], "ru"));
             const n = by.reduce((a, [, k]) => a + k, 0);
-            return `<p><b>${y}</b><span class="dy-n">${n}</span><span>${by.slice(0, 5).map(([nick, k]) => `<button type="button" class="linkbtn" data-player="${esc(nick)}">${esc(nick)}</button>${k > 1 ? ` ×${k}` : ""}`).join(", ")}${by.length > 5 ? ` и ещё ${by.length - 5}` : ""}</span></p>`;
+            return `<p><b>${y}</b><span class="dy-n">${n}</span><span>${by.slice(0, 5).map(([nick, k]) => `<button type="button" class="linkbtn" data-season-link="${y}" data-player="${esc(nick)}">${esc(nick)}</button>${k > 1 ? ` ×${k}` : ""}`).join(", ")}${by.length > 5 ? ` и ещё ${by.length - 5}` : ""}</span></p>`;
           }).join("")}</div>` : ""}
           ${lastV ? `<p class="hint last-visit" style="margin:6px 0 0">Последний раз — <b>${dayLabel(lastV.date)}</b>: ${esc([lastV.player, ...(lastV.companions || [])].join(", "))}</p>` : ""}
           ${pending ? `<p class="hint" style="margin:6px 0 0">Ещё ${pending} на модерации</p>` : ""}
@@ -1041,7 +1093,7 @@
         else toast("Такая же цена уже есть — не дублирую");
       } catch (err) { toast("Не сохранилось: " + err.message); }
     });
-    $$("[data-player]", d).forEach((x) => (x.onclick = () => openPlayer(x.dataset.player)));
+    $$("[data-player]", d).forEach((x) => (x.onclick = () => openPlayer(x.dataset.player, +x.dataset.seasonLink || SEASON)));
     $("#geoFixBtn", d)?.addEventListener("click", () => { const f = $("#geoFixForm", d); f.hidden = !f.hidden; if (!f.hidden) $("#geoFixInput", d).focus(); });
     // формы цены и пар — по кнопке: сначала то, что уже знаем о бане; открытая остаётся открытой, пока карточка та же
     const openForm = (key, btn, form, focus) => $(btn, d)?.addEventListener("click", () => {
@@ -1809,9 +1861,23 @@
     years.sort((a, b) => b[0] - a[0]);
     const who = (a) => `<td class="l who-cell"><span>${a.map((n) => `<button type="button" data-player="${esc(n)}">${ava(n, "sm")}${esc(n)}</button>`).join("")}</span></td>`;
     $("#champs").innerHTML = `<thead><tr><th class="l">Год</th><th class="l">Чемпионат</th><th class="l">Кубок</th></tr></thead>
-      <tbody>${years.map(([y, champ, cup]) => `<tr><td class="l yr">${y}</td>${who(champ)}${who(cup)}</tr>`).join("")}</tbody>`;
-    $$("#champs [data-player]").forEach((b) => (b.onclick = () => openPlayer(b.dataset.player)));
+      <tbody>${years.map(([y, champ, cup]) => `<tr data-season-link="${y}"><td class="l yr">${y}</td>${who(champ)}${who(cup)}</tr>`).join("")}</tbody>`;
+    $$("#champs [data-player]").forEach((b) => (b.onclick = () => openPlayer(b.dataset.player, +b.closest("tr").dataset.seasonLink)));
   }
+  // В январе участников без походов ещё нет в зачёте. Их тоже можно найти.
+  function findPlayers() {
+    const q = $("#playerQ").value.trim(), box = $("#playerHits");
+    box.hidden = !q;
+    if (!q) { box.replaceChildren(); return; }
+    const names = search.find(allPlayers, q, personIndex);
+    box.innerHTML = names.map((n) => `<button type="button" data-player="${esc(n)}">${ava(n, "sm")}<b>${esc(n)}</b></button>`).join("") ||
+      '<span role="status">Никого не нашли. Попробуй часть ника.</span>';
+  }
+  $("#playerQ").oninput = findPlayers;
+  $("#playerHits").onclick = (e) => {
+    const hit = e.target.closest("[data-player]");
+    if (hit) { $("#playerQ").blur(); openPlayer(hit.dataset.player, past?.season); }
+  };
   let tableSeen = false;   // «Таблицу» уже открывали
   const cupOver = () => (cup?.history || []).some((h) => h.results.some((t) => t.players.some((p) => p.to === "winner")));
   function setTableMode(m) {
@@ -1865,7 +1931,7 @@
     setTableMode(m === "cup" && !past && !cup ? "season" : m);
   }
   if (data.seasons?.length) {
-    for (const id of ["#tSeasonPick", "#rSeasonPick"]) { $(id).innerHTML = seasonOpts; $(id).hidden = false; }
+    for (const id of ["#tSeasonPick", "#rSeasonPick"]) { $(id).innerHTML = id === "#tSeasonPick" ? seasonOpts.replaceAll("Сезон ", "") : seasonOpts; $(id).hidden = false; }
     $("#tSeasonPick").onchange = (e) => setSeason(+e.target.value);
     // правила прошлого сезона — в том же виде, что нынешние: прейскурант, очки за места, мелкий шрифт; положение целиком — под спойлером.
     // Вкладки «Чемпионат / Кубок» только у текущего
@@ -2173,8 +2239,8 @@
       || { name, total: 0, baths: 0, u: 0, uu: 0, long: 0, k: 0, pub: 0, reg: 0, weekPts: {}, weekBaths: {}, place: ranked.length + 1 };
     const weeks = Array.from({ length: curWeek }, (_, i) => i + 1);
     const maxB = Math.max(1, ...weeks.map((w) => s.weekBaths[w] ?? 0));
-    // Если в новом сезоне ещё не был, показываем последний год с походами.
-    year ??= s.baths ? SEASON : historyYears.find((y) => baths.some((b) => b.histBy?.[y]?.[name])) || SEASON;
+    // Обычный профиль всегда открываем на текущем сезоне, из архива — на выбранном.
+    year ??= SEASON;
     // "all" — складываем походы по годам
     const inYear = (b, y) => (y === SEASON ? b.v26?.[name] : b.histBy?.[y]?.[name]) || 0;
     const cnt = (b) => (year === "all" ? YEARS.reduce((a, y) => a + inYear(b, y), 0) : inYear(b, year));
@@ -2205,19 +2271,20 @@
     const mine = baths.filter((b) => cnt(b)).sort((a, b) => cnt(b) - cnt(a));
     const regions = new Set(mine.filter((b) => b.region && b.country).map(placeKey));
     const ctry = new Set(mine.map((b) => b.country).filter(Boolean));
-    const empty = !s.baths && !mine.length;
     // бани по годам (03.11, Витёк): сколько разных бань и походов у участника в каждом сезоне — из таблицы и журнала
     const byYear = {};
     for (const b of baths) {
       for (const [y, who] of Object.entries(b.histBy || {})) if (who[name]) { const r = (byYear[y] ||= { baths: 0, n: 0 }); r.baths++; r.n += who[name]; }
       if (b.v26?.[name]) { const r = (byYear[String(SEASON)] ||= { baths: 0, n: 0 }); r.baths++; r.n += b.v26[name]; }
     }
-    const ys = Object.keys(byYear).sort();
+    const ys = YEARS.filter((y) => byYear[y] || y === SEASON || y === year);
+    const latest = historyYears.find((y) => byYear[y]);
+    const yearCount = (y) => byYear[y]?.baths || 0;
     // бань по годам — кнопками: нажал год — ниже его бани, география и типы, «Показать на карте» — тот же год
     // годы — переключателем под шапкой (05.11, отзыв: кнопки в шапке переносились вразнобой) и «Всё время»
     const allBaths = baths.filter((b) => YEARS.some((y) => inYear(b, y))).length;
     const yBtn = (v, label, n) => `<button type="button" data-year="${v}" aria-pressed="${String(v) === String(year)}"><b>${label}</b><small>${n} ${plural(n, "баня", "бани", "бань")}</small></button>`;
-    const yearsLine = ys.length > 1 ? `<div class="seg p-years" role="group" aria-label="Бани по годам">${ys.map((y) => yBtn(y, y, byYear[y].baths)).join("")}${yBtn("all", "Всё", allBaths)}</div>` : "";
+    const yearsLine = `<div class="seg p-years" role="group" aria-label="Бани по годам">${ys.slice().reverse().map((y) => yBtn(y, y, yearCount(y))).join("")}${yBtn("all", "Всё", allBaths)}</div>`;
     // плитки за выбранный год: у текущего — из таблицы; у прошлых лет и «всего» — что известно по таблицам Комиссии
     const firstYear = (b) => YEARS.find((y) => inYear(b, y));
     const yearTiles = year === SEASON ? null : [
@@ -2236,6 +2303,9 @@
     const guest = D.live && !member;
     const own = D.live && me?.nick === name;   // своя карточка — аватарку можно сменить
     const jr = guest || year !== SEASON ? new Map() : journalOf(name);   // даты походов — только у сезона портала
+    const empty = !mine.length && !jr.size && (year !== SEASON || !s.baths);
+    const summary = year === SEASON ? s : pastRow?.find((r) => r.name === name);
+    const label = year === "all" ? "Все сезоны" : `Сезон ${year}`;
     const onlyJournal = [...jr.keys()].filter((id) => !cnt(byId.get(id))).map((id) => byId.get(id));   // ещё на проверке
     const dated = [...mine.filter((b) => jr.has(b.id)), ...onlyJournal].sort((a, b) => jr.get(b.id).last.localeCompare(jr.get(a.id).last));
     const undated = mine.filter((b) => !jr.has(b.id)).sort((a, b) => cnt(b) - cnt(a) || a.name.localeCompare(b.name, "ru"));
@@ -2251,16 +2321,25 @@
     // переключили год — окно не прыгает (05.11): высота не меньше прежней, пока карточка открыта
     const sheetEl = $("#playerModal .sheet");
     sheetEl.style.minHeight = $("#playerModal").hidden ? "" : sheetEl.offsetHeight + "px";
+    const last = latest && byYear[latest];
+    const recap = year === SEASON && last ? `<button type="button" class="p-recap" data-year="${latest}">
+      <span><small>Итоги ${latest} года</small><b>${last.n} ${plural(last.n, "поход", "похода", "походов")} · ${last.baths} ${plural(last.baths, "баня", "бани", "бань")}</b></span>${icon("chev")}</button>` : "";
     $("#playerBody").innerHTML = `
       <div class="p-head">${own ? avaEdit("xl") : ava(name, "xl")}<div>
-        <div class="eyebrow">${commission.has(name) ? "Комиссия ЕБЛ · " : ""}${!s.baths ? "участник лиги" : `${s.place} место в сезоне${s.move > 0 ? ` <span class="up">▲${s.move}</span>` : s.move < 0 ? ` <span class="down">▼${-s.move}</span>` : ""}`}</div>
+        <div class="eyebrow">${commission.has(name) ? "Комиссия · " : ""}${label}${summary?.baths ? ` · ${summary.place} место${moveMark(summary.move)}` : ""}</div>
         <h2>${esc(name)}</h2>
-        <div class="sub">${!s.baths ? "В этом сезоне пока без бань" : `<b>${fmt(s.total)}</b> ${plural(s.total, "очко", "очка", "очков")} · ${s.baths} ${plural(s.baths, "баня", "бани", "бань")}${s.crowns ? ` · <span class="p-hats" title="Выиграл ${s.crowns} ${plural(s.crowns, "неделю", "недели", "недель")}"><svg class="hat-ic" aria-hidden="true"><use href="#i-banhat"/></svg>${s.crowns} ${plural(s.crowns, "неделя", "недели", "недель")}</span>` : ""}`}</div>
+        <div class="sub">${summary?.baths ? `<b>${fmt(summary.total)}</b> ${plural(summary.total, "очко", "очка", "очков")}${year === SEASON ? ` · ${summary.baths} ${plural(summary.baths, "поход", "похода", "походов")}` : ""}${summary.crowns ? ` · <span class="p-hats" title="Победы в неделях"><svg class="hat-ic" aria-hidden="true"><use href="#i-banhat"/></svg>${summary.crowns}</span>` : ""}`
+          : year === "all" ? `${allBaths} ${plural(allBaths, "баня", "бани", "бань")} с ${ys[0]} года`
+          : empty ? "Пока без походов" : jr.size && !mine.length ? "На проверке у Комиссии" : `${mine.length} ${plural(mine.length, "баня", "бани", "бань")}`}</div>
       </div></div>
       ${yearsLine}
-      ${empty ? `<div class="p-body"><div class="empty" style="padding:28px 8px">${markSvg()}<b>Сезон ещё впереди</b><p>Первая баня — сразу +1 за поход и +1 за уникальную.</p></div></div>` : `<div class="p-body">${yearTiles ? `
+      ${empty ? `<div class="p-body">
+        <div class="p-start">${icon("steam")}<div><b>${year === SEASON ? "Первая баня впереди" : "Нет походов за этот период"}</b>
+          <p>${year === SEASON ? "После первого зачтённого похода здесь появятся очки и место в таблице." : "Выбери другой сезон."}</p></div></div>
+        ${recap}${champHtml}
+      </div>` : `<div class="p-body">${yearTiles ? `
         <div class="stats four">${yearTiles.map(([n, l]) => `<div><b>${n}</b><span>${l}</span></div>`).join("")}</div>
-        ${year === "all" ? `<section><h3>Бань по годам</h3><div class="ybars">${ys.map((y) => `<div><b>${byYear[y].baths}</b><i style="height:${Math.max(4, (byYear[y].baths / Math.max(...ys.map((z) => byYear[z].baths))) * 100)}%"></i><span>${y}</span></div>`).join("")}</div></section>` : ""}${pastType}`
+        ${year === "all" ? `<section><h3>Бань по годам</h3><div class="ybars">${ys.map((y) => `<div><b>${yearCount(y)}</b><i style="height:${yearCount(y) / Math.max(1, ...ys.map(yearCount)) * 100}%"></i><span>${y}</span></div>`).join("")}</div></section>` : ""}${pastType}`
         : s.baths ? `
         <div class="stats four">
           <div><b>${s.u}</b><span>уникальных</span></div><div><b>${s.uu}</b><span>ультра&shy;уникальных</span></div>
@@ -2271,7 +2350,7 @@
           <div class="bars" id="pBars" role="img" aria-label="Бань по неделям: ${barsSummary}">
             <i class="bars-max" aria-hidden="true"><span>${maxB}</span></i>
             ${weeks.map((w) => { const v = s.weekBaths[w] ?? 0; return `<div class="${v ? "" : "zero"}" data-w="${w}" style="height:${Math.max(2, (v / maxB) * 100)}%"></div>`; }).join("")}</div>
-          <div class="axis"><span>W1</span><span>W${Math.round(curWeek / 2)}</span><span>W${curWeek}</span></div>
+          <div class="axis"><span>W1</span>${curWeek > 2 ? `<span>W${Math.ceil(curWeek / 2)}</span>` : ""}${curWeek > 1 ? `<span>W${curWeek}</span>` : ""}</div>
         </section>${playerType(s)}` : ""}
         ${champHtml}
         <div class="cols2">
@@ -2292,7 +2371,11 @@
     $("#playerModal").hidden = false;
     $$("#playerBody [data-bath]").forEach((x) => (x.onclick = () => { $("#playerModal").hidden = true; show("map"); openBath(+x.dataset.bath, true); }));
     if ($("#pOnMap")) $("#pOnMap").onclick = () => { $("#playerModal").hidden = true; playerOnMap(name, year); };
-    const bindYears = () => $$("#playerBody [data-year]").forEach((x) => (x.onclick = () => openPlayer(name, x.dataset.year === "all" ? "all" : +x.dataset.year)));
+    const bindYears = () => $$("#playerBody [data-year]").forEach((x) => (x.onclick = () => {
+      const key = x.dataset.year, keyboard = x.matches(":focus-visible");
+      openPlayer(name, key === "all" ? "all" : +key);
+      if (keyboard) $('#playerBody .p-years [aria-pressed="true"]')?.focus({ preventScroll: true });
+    }));
     bindYears();
     $$("#playerBody [data-champ]").forEach((x) => (x.onclick = () => {
       champMetric = x.dataset.champ;
@@ -2440,8 +2523,9 @@
     const everyone = [...players].filter((p) => p !== me)
       .sort((a, b) => (co.get(b) || 0) - (co.get(a) || 0) || (order.get(a) ?? 1e9) - (order.get(b) ?? 1e9) || a.localeCompare(b, "ru"));
     const q = lowerE($("#vCompQ").value.trim());
-    const shown = compAll ? everyone.filter((p) => !q || was.has(p) || lowerE(p).includes(q)) : everyone.filter((p, i) => i < COMP_TOP || was.has(p));
-    $("#vComp").innerHTML = shown.map((p) => `<button type="button" data-p="${esc(p)}" aria-pressed="${was.has(p)}">${ava(p)}${esc(p)}</button>`).join("")
+    const matches = compAll ? search.find(everyone, q, personIndex) : everyone.slice(0, COMP_TOP);
+    const shown = [...new Set([...matches, ...everyone.filter((p) => was.has(p))])];
+    $("#vComp").innerHTML = (!matches.length && shown.length ? '<span class="hint">Совпадений нет. Выбранные остались.</span>' : "") + shown.map((p) => `<button type="button" data-p="${esc(p)}" aria-pressed="${was.has(p)}">${ava(p)}${esc(p)}</button>`).join("")
       || '<span class="hint">Никого с таким ником</span>';
     $("#vCompAll").hidden = everyone.length <= COMP_TOP;
     $("#vCompAll").textContent = compAll ? "Свернуть" : `Все участники · ${everyone.length}`;
@@ -2557,14 +2641,49 @@
     navigator.geolocation.getCurrentPosition((pos) => placePin([pos.coords.latitude, pos.coords.longitude]),
       () => ($("#nbGeoState").textContent = "Браузер не дал геопозицию — вставь ссылку или кликни на карте."), { enableHighAccuracy: true, timeout: 10000 });
   });
+  // Стрелки выбирают подсказку. Enter без выбора не создаёт поход или новую баню.
+  document.addEventListener("keydown", (e) => {
+    const input = e.target;
+    if (e.isComposing || !(input instanceof HTMLInputElement) || !["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) return;
+    let box;
+    if (input.id === "vBathQ") box = $("#vSuggest");
+    else if (input.id === "eBathQ") box = $("#eSuggest");
+    else if (input.id === "choiceQ") box = $("#choiceHits");
+    else if (input.id === "playerQ") box = $("#playerHits");
+    else if (input.id === "q" && input.value.trim()) box = $("#list");
+    else return;
+    if (box.hidden) return;
+    const items = $$("button:not([data-new])", box);
+    const i = items.findIndex((b) => b.classList.contains("key-hit"));
+    if (e.key === "Escape") {
+      if (!input.value) return;
+      e.preventDefault(); e.stopPropagation();
+      input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true }));
+      return;
+    }
+    if (!items.length) { if (e.key === "Enter") e.preventDefault(); return; }
+    e.preventDefault();
+    if (e.key === "Enter") {
+      if (i >= 0 || ["q", "playerQ", "choiceQ"].includes(input.id)) items[Math.max(i, 0)].click();
+      return;
+    }
+    const next = e.key === "ArrowDown" ? (i + 1) % items.length : (i <= 0 ? items.length : i) - 1;
+    items[i]?.classList.remove("key-hit");
+    items[next].classList.add("key-hit");
+    items[next].scrollIntoView({ block: "nearest" });
+  }, true);
+  function suggestBaths(q, eligible = () => true) {
+    return search.find(baths.filter(eligible).sort((a, b) => b.n26 - a.n26 || b.nAll - a.nAll), q, bathIndex).slice(0, 7);
+  }
+  function bathOption(b) {
+    return `<button type="button" data-id="${b.id}"><span class="sn">${tdot(b.t)}<span>${esc(b.name)}</span></span><small>${esc(b.region || b.country || "")}</small></button>`;
+  }
   $("#vBathQ").addEventListener("input", () => {
     const raw = $("#vBathQ").value.trim(), q = raw.toLowerCase(), sg = $("#vSuggest");
     if (q.length < 2) { sg.hidden = true; return; }
-    // сначала совпало начало названия, потом название, потом только город («Ва» — Василевские раньше бань Москвы)
-    const rank = (b) => { const n = b.name.toLowerCase(); return n.startsWith(q) || n.includes(" " + q) ? 0 : n.includes(q) ? 1 : 2; };
-    const hits = baths.filter((b) => !b.closed_on && b.search.includes(q)).sort((a, b) => rank(a) - rank(b) || b.n26 - a.n26).slice(0, 7);   // закрытые не предлагаем
-    sg.innerHTML = hits.map((b) => `<button type="button" data-id="${b.id}"><span class="sn">${tdot(b.t)}${esc(b.name)}</span><small>${esc(b.region || b.country || "")}</small></button>`).join("") +
-      `<button type="button" data-new="1"><span class="sn new">${icon("plus")}Новая баня «${esc(raw)}»</span><small>нет в справочнике</small></button>`;
+    const hits = suggestBaths(q, (b) => !b.closed_on);
+    sg.innerHTML = hits.map(bathOption).join("") +
+      `<button type="button" data-new="1"><span class="sn new">${icon("plus")}Новая баня «${esc(raw)}»</span><small>Добавить</small></button>`;
     const was = sg.hidden;
     sg.hidden = false;
     // на телефоне с клавиатурой места мало: строку — к верху формы, подсказки под ней, а не под кнопкой «Отправить»
@@ -2804,7 +2923,11 @@
     && (w.date < v.date || (w.date === v.date && w.id < v.id)) && (w.player === n || w.companions.includes(n))));
   const fmtDate = (s) => new Date(s + ":00Z").toLocaleString("ru-RU", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
   // 03.11: «Все · Мои · На проверке»; походы на проверке и так стоят первыми в своём дне
-  let feedFilter = "all";
+  let feedFilter = "all", feedTimer;
+  $("#feedQ").oninput = () => {
+    clearTimeout(feedTimer);
+    feedTimer = setTimeout(() => renderFeed(true), 140);
+  };
   let feedRatings = null;   // свежие оценки — для ленты; пришли — перерисовать, если лента открыта
   if (D.live && member) D.recentRatings().then((r) => { feedRatings = r; if (!$("#view-feed").hidden) renderFeed(); }).catch(() => {});
   let cmtOpen = null, cmtDraft = "";   // поход, под которым открыта строка комментария, и набранное — лента перерисовывается, текст не теряем
@@ -2827,15 +2950,17 @@
     $$("#feedFilter button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     renderFeed();
   });
-  function renderFeed() {
-    $("#feedFilter").hidden = !member;
+  function renderFeed(filterOnly = false) {
+    $("#feedSearch").hidden = $("#feedFilter").hidden = !member;
     if (!member) {
       $("#feed").innerHTML = `<div class="empty">${markSvg()}<b>Лента — для участников лиги</b><p>${me ? "Выбери свой ник из таблицы — Комиссия подтвердит, и лента откроется." : "Войди через Telegram тем же аккаунтом, что в группе."}</p><button class="cta" id="emptyLogin">${icon("check")}<span>${me ? "Кто ты в таблице?" : "Войти через Telegram"}</span></button></div>`;
       $("#emptyLogin").onclick = () => (me ? openClaim() : openLogin());
       return;
     }
     const sec = canModerate;   // Комиссия — это роль: переключатель «Режим Комиссии» убран (27.09)
-    if (sec && D.live) renderSecPanel(); else $("#secPanel").innerHTML = "";
+    if (!filterOnly) {
+      if (sec && D.live) renderSecPanel(); else $("#secPanel").innerHTML = "";
+    }
     // шапка: неделя — сколько походов и в скольких банях
     const wk = visits.filter((v) => inSeason(v) && v.status !== "rejected" && visitWeek(v) === curWeek);
     $("#feedWeek").innerHTML = `<b>W${curWeek}</b> · ${wk.length} ${plural(wk.length, "поход", "похода", "походов")} в ${new Set(wk.map((v) => v.bathId)).size} ${plural(new Set(wk.map((v) => v.bathId)).size, "бане", "банях", "банях")} за неделю`;
@@ -2845,10 +2970,17 @@
       b.innerHTML = `${label}${b.dataset.f === "pending" && nPending ? `<b>${nPending}</b>` : ""}`;
     });
     const pass = (v) => feedFilter === "all" || (feedFilter === "mine" ? inVisit(v) : v.status === "pending");
-    const shown = visits.filter(pass);
+    const query = $("#feedQ").value.trim();
+    const feedIndex = (v) => {
+      const b = byId.get(v.bathId);
+      return search.index(b?.name, [b?.city, b?.address, b?.region, b?.country, v.player, ...(v.companions || []), v.nick, v.text,
+        (v.date || v.at || "").slice(0, 10)], v.bathId);
+    };
+    const byQuery = (rows) => search.find(rows, query, feedIndex, { keepOrder: true });
+    const shown = byQuery(visits.filter(pass));
     // оценки: к походу — если оценка по нему (visit_id) или по бане в течение двух недель после своего похода туда;
     // остальные — отдельной строкой «оценил»
-    const attached = new Map(), loose = [];
+    const attached = new Map(); let loose = [];
     for (const r of feedRatings || []) {
       const nick = nickById[r.player_id]; if (!nick) continue;
       const rv = (reviews[r.bath_id] || []).find((x) => x.author === nick && together(x, r));   // старый отзыв к новой оценке не цепляем
@@ -2862,6 +2994,12 @@
       if (v) (attached.get(v.id) || attached.set(v.id, []).get(v.id)).push(item);
       else if (feedFilter === "all" || (feedFilter === "mine" && nick === myNick)) loose.push(item);
     }
+    loose = byQuery(loose);
+    if (query && !shown.length && !loose.length) {
+      $("#feed").innerHTML = '<div class="empty"><b>Совпадений нет</b><p>Попробуй другой ник, название или дату.</p><button class="btn" id="clearFeed">Сбросить поиск</button></div>';
+      $("#clearFeed").onclick = () => { $("#feedQ").value = ""; renderFeed(true); };
+      return;
+    }
     if (!shown.length && !loose.length) {
       $("#feed").innerHTML = visits.length ? `<div class="empty"><b>Здесь пусто</b><p>${feedFilter === "pending" ? "На проверке ничего нет — Комиссия всё разобрала." : "В этом разделе походов нет."}</p></div>`
         : `<div class="empty">${markSvg()}<b>Тут пока тихо</b><p>Добавь первую баню — поход появится здесь, а Комиссия засчитает его в таблицу.</p><button class="cta" id="emptyCta">${icon("plus")}<span>Добавить баню</span></button></div>`;
@@ -2874,9 +3012,9 @@
       : new Date(d + "T12:00:00Z").toLocaleDateString("ru-RU", { day: "numeric", month: "long", ...(d.slice(0, 4) !== today.slice(0, 4) ? { year: "numeric" } : {}), timeZone: "UTC" });
     // итоги недели — когда бот запостил их в чат; только во «Все» и не глубже самого старого похода в ленте
     const oldest = visits.reduce((m, v) => (v.date < m ? v.date : m), "9");
-    const weeks = feedFilter === "all" ? weekPosts.map((w) => ({ kind: "week", w: w.week, year: w.season, rows: w.season < SEASON ? weekRows(w.week, w.rows || [], w.week + 1) : weekRows(w.week), at: mskIso(w.at) })).filter((e) => e.rows.length && e.at >= oldest) : [];
+    const weeks = !query && feedFilter === "all" ? weekPosts.map((w) => ({ kind: "week", w: w.week, year: w.season, rows: w.season < SEASON ? weekRows(w.week, w.rows || [], w.week + 1) : weekRows(w.week), at: mskIso(w.at) })).filter((e) => e.rows.length && e.at >= oldest) : [];
     // итоги туров кубка — когда их приняла Комиссия; там же, где итоги недели
-    const cups = feedFilter === "all" ? (data.cup?.history || []).map((h) => ({ kind: "cup", h, at: mskIso(h.accepted_at) })).filter((e) => e.at >= oldest) : [];
+    const cups = !query && feedFilter === "all" ? (data.cup?.history || []).map((h) => ({ kind: "cup", h, at: mskIso(h.accepted_at) })).filter((e) => e.at >= oldest) : [];
     const entries = [...shown.map((v) => ({ kind: "visit", v, at: v.date })), ...loose.map((r) => ({ kind: "rate", r, at: mskIso(r.at) })), ...weeks, ...cups]
       .sort((a, b) => b.at.localeCompare(a.at));
     const days = [];
@@ -3227,7 +3365,7 @@
         <div class="field"><span class="lab">Баня</span>
           <div class="picked"><span><b>${esc(bath?.name || v.bathName || "Баня №" + v.bathId)}</b><small>${bath ? `${tdot(bath.t)} ${TYPE_LABEL[bath.t]} · ${esc(where(bath))}` : ""}</small></span>
             <button type="button" class="btn sm" id="eBathChange">Сменить</button></div>
-          <label class="searchbox" id="eBathBox" hidden>${icon("search")}<input id="eBathQ" placeholder="Найти баню" autocomplete="off"></label>
+          <label class="searchbox" id="eBathBox" hidden>${icon("search")}<input id="eBathQ" type="search" aria-label="Поиск бани" placeholder="Баня, город или номер" autocomplete="off"></label>
           <div class="suggest" id="eSuggest" hidden></div>
         </div>
         <div class="grid2">
@@ -3260,8 +3398,7 @@
       $("#eBathQ").oninput = () => {
         const q = $("#eBathQ").value.trim().toLowerCase(), sg = $("#eSuggest");
         if (q.length < 2) { sg.hidden = true; return; }
-        sg.innerHTML = baths.filter((b) => b.search.includes(q)).sort((a, b) => b.nAll - a.nAll).slice(0, 7)
-          .map((b) => `<button type="button" data-id="${b.id}"><span class="sn">${tdot(b.t)}${esc(b.name)}</span><small>${esc(b.region || b.country || "")}</small></button>`).join("");
+        sg.innerHTML = suggestBaths(q).map(bathOption).join("") || '<div class="more">Ничего не нашлось. Проверь название или город.</div>';
         sg.hidden = false;
       };
       $("#eSuggest").onclick = (e) => { const b = e.target.closest("button[data-id]"); if (b) { keep(); bath = byId.get(+b.dataset.id); draw(); } };
@@ -3269,6 +3406,7 @@
       $$("[data-ed]", f).forEach((b) => (b.onclick = () => { keep(); durs[b.dataset.ed] = +b.dataset.m; draw(); }));
       $("#eDursToggle", f)?.addEventListener("click", () => { keep(); split = true; draw(); });
       $("#eDursSame", f)?.addEventListener("click", () => { keep(); split = false; durs = {}; draw(); });
+      addFinder($("#eAdd"), "Найти участника");
       $("#eAdd").onchange = () => { const n = $("#eAdd").value; keep(); if (n) people.push(n); draw(); };
       $$("#eStatus button").forEach((b) => (b.onclick = () => { keep(); status = b.dataset.st; draw(); }));
       $$("#eDur button").forEach((b) => (b.onclick = () => { keep(); long = b.dataset.long === "1"; draw(); }));
@@ -3318,7 +3456,7 @@
     const inp = e.target.closest("[data-dupq]"); if (!inp) return;
     const id = +inp.dataset.dupq, q = inp.value.trim().toLowerCase(), sg = $(`[data-dupsg="${id}"]`);
     if (q.length < 2) { sg.hidden = true; return; }
-    sg.innerHTML = baths.filter((b) => b.id !== id && !b.isNew && b.search.includes(q)).sort((a, b) => b.nAll - a.nAll).slice(0, 6)
+    sg.innerHTML = suggestBaths(q, (b) => b.id !== id && !b.isNew).slice(0, 6)
       .map((b) => `<button type="button" data-dupof="${id}" data-dupto="${b.id}"><span class="sn">${tdot(b.t)}${esc(b.name)}</span><small>${esc(b.region || b.country || "")}</small></button>`).join("")
       || '<div class="more">Не нашлось — попробуй другое слово</div>';
     sg.hidden = false;
@@ -3340,7 +3478,7 @@
       if (t.dataset.bno) {
         // дубль: сначала выбрать оригинал — походы переедут в него, иначе они останутся привязаны к отклонённой бане
         const row = t.closest(".sec-row"), id = +t.dataset.bno;
-        row.insertAdjacentHTML("beforeend", `<div class="dup-pick"><input class="inp sm" data-dupq="${id}" placeholder="Какая это баня из справочника?" aria-label="Оригинал бани"><div class="suggest" data-dupsg="${id}" hidden></div></div>`);
+        row.insertAdjacentHTML("beforeend", `<div class="dup-pick"><input class="inp sm" type="search" data-dupq="${id}" placeholder="Какая это баня из справочника?" aria-label="Оригинал бани"><div class="suggest" data-dupsg="${id}" hidden></div></div>`);
         t.disabled = true; $("[data-dupq]", row).focus();
         return;
       }
@@ -3562,6 +3700,7 @@
       <div class="grid2"><select id="claimNick" class="sel">${[...players].sort((a, b) => a.localeCompare(b, "ru")).map((p) => `<option ${p === waiting ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
       <button class="cta" id="claimBtn"><span>${waiting ? "Поменять заявку" : "Это я"}</span></button></div>
       <p class="hint" style="margin-top:14px"><button class="linkbtn" id="logoutBtn">Выйти</button></p>`;
+    addFinder($("#claimNick"), "Найти участника");
     $("#claimBtn").onclick = async () => {
       try { await D.claim($("#claimNick").value); toast("Заявка ушла в Комиссию"); me.claimedNick = $("#claimNick").value; openClaim(); renderMe(); }
       catch (err) { toast(err.message); }
@@ -3594,7 +3733,7 @@
         <button type="button" class="btn danger" id="logoutBtn">Выйти</button>`;
       $("#myProfile").onclick = () => { $("#loginModal").hidden = true; openPlayer(me.nick); };
       $("#myMap").onclick = () => { $("#loginModal").hidden = true; playerOnMap(me.nick); };
-      $("#myFeed").onclick = () => { $("#loginModal").hidden = true; show("feed"); $(`#feedFilter button[data-f="${pend ? "pending" : "mine"}"]`)?.click(); };
+      $("#myFeed").onclick = () => { $("#feedQ").value = ""; $("#loginModal").hidden = true; show("feed"); $(`#feedFilter button[data-f="${pend ? "pending" : "mine"}"]`)?.click(); };
       $("#logoutBtn").onclick = async () => { await D.logout(); location.reload(); };
       bindAvaEdit($("#loginBody"));
       $("#loginModal").hidden = false;
@@ -3714,10 +3853,10 @@
     const q = lowerE($("#dirQ").value.trim()), t = $("#dirType [aria-pressed='true']")?.dataset.t ?? "";
     const season = $("#dirSeason [aria-pressed='true']")?.dataset.s ?? "", country = $("#dirCountry").value, noRegion = $("#dirNoRegion").checked;
     const k = dirKey[dirSort.key];
-    const rows = [...byId.values()].filter((b) => b.status !== "rejected" && (!t || b.t === t) && (!country || b.country === country)
+    let rows = [...byId.values()].filter((b) => b.status !== "rejected" && (!t || b.t === t) && (!country || b.country === country)
         && (!season || (season === "yes" ? b.n26 > 0 : !b.n26)) && (!noRegion || !b.region))
-      .filter((b) => !q || lowerE(b.search).includes(q) || dirWho(b).some(([n]) => lowerE(n).includes(q)))
       .sort((a, b) => { const x = k(a), y = k(b); return (typeof x === "string" ? x.localeCompare(y, "ru") : x - y) * dirSort.dir || b.nAll - a.nAll; });
+    if (q) rows = search.find(rows, q, (b) => search.index(b.name, [b.address, b.region, b.country, ...dirWho(b).map(([n]) => n)], b.id), { keepOrder: true });
     $("#dirCount").textContent = `${rows.length} ${plural(rows.length, "баня", "бани", "бань")}`;
     $("#dirEmpty").hidden = !!rows.length;
     $("#dirTable").closest(".tablecard").hidden = !rows.length;
@@ -3881,7 +4020,7 @@
     // «Это наша»: Комиссия сама выбирает баню лиги, когда название не совпало («Лотос» — это «Тула, Баня 4», 24.10)
     if (radarAsk?.id === p.id && radarAsk.act === "pick") {
       return `<div class="radar-ask radar-pick"><span>Какая это баня лиги?</span>
-        <input class="inp sm" data-radarpick="${p.id}" placeholder="Название бани лиги" aria-label="Баня лиги" value="${esc(radarAsk.q || "")}">
+        <input class="inp sm" type="search" data-radarpick="${p.id}" placeholder="Название бани лиги" aria-label="Баня лиги" value="${esc(radarAsk.q || "")}">
         <div class="radar-sug" data-radarsug="${p.id}">${radarPickList(p, radarAsk.q || "")}</div>
         <button type="button" class="linkbtn" data-radar="cancel">Отмена</button></div>`;
     }
@@ -3903,7 +4042,8 @@
   function radarPickList(p, q) {
     q = lowerE(q.trim());
     const d = (b) => (b.ll && p.lat != null ? distKm(b.ll, [p.lat, p.lng]) : 1e9);
-    const list = baths.filter((b) => !b.isNew && (q ? b.search.includes(q) : d(b) < 30)).sort((a, b) => d(a) - d(b) || b.nAll - a.nAll).slice(0, 6);
+    const nearby = baths.filter((b) => !b.isNew && (q || d(b) < 30)).sort((a, b) => d(a) - d(b) || b.nAll - a.nAll);
+    const list = search.find(nearby, q, bathIndex).slice(0, 6);
     return list.length ? list.map((b) => `<button type="button" data-radar="pick-bath" data-id="${p.id}" data-bath="${b.id}"><span>${esc(b.name)}</span><small>${d(b) < 1e9 ? fmtKm(d(b)) : esc(b.region || "")}</small></button>`).join("")
       : `<span class="hint">${q ? "Не нашлось — попробуй другое слово" : "Рядом бань лиги нет — начни вводить название"}</span>`;
   }
@@ -3989,9 +4129,9 @@
       return;
     }
     const q = lowerE(radarQ.trim());
-    const pass = (p) => (!radarRegion || p.region === radarRegion) && (!q || lowerE(`${p.name} ${p.city || ""} ${p.address || ""}`).includes(q));
+    const pool = radar.filter((p) => !radarRegion || p.region === radarRegion);
     const by = {};
-    for (const p of radar) if (pass(p)) (by[radarGroup(p)] ||= []).push(p);
+    for (const p of search.find(pool, q, placeIndex)) (by[radarGroup(p)] ||= []).push(p);
     if (!radarTab || !RADAR_TABS.some(([t]) => t === radarTab)) radarTab = ["new", "ours", "review", "search"].find((t) => by[t]?.length) || "new";
     $("#radarTabs").innerHTML = RADAR_TABS.map(([t, l]) => `<button type="button" role="tab" data-tab="${t}" aria-pressed="${t === radarTab}">${l}<span class="n">${by[t]?.length || 0}</span></button>`).join("");
     // прогресс — по тем, где нужно решение: новые, наши, спорные
@@ -4296,14 +4436,17 @@
     card.classList.add("focus");
     if (scroll) card.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "center" });
   }
-  const catPass = () => {
-    const q = lowerE(catQ.trim());
-    return (p) => {
+  function catalogRows(fuzzy = true) {
+    const pool = cat.filter((p) => {
       const b = byId.get(p.bath_id);
-      if (catRegion && (b?.region || b?.country || "") !== catRegion) return false;
-      return !q || lowerE(`${b?.name || ""} ${p.found_name || ""} ${p.city || ""} ${p.address || ""} ${b?.region || ""} ${b ? dirWho(b).map(([n]) => n).join(" ") : ""}`).includes(q);
-    };
-  };
+      return !catRegion || (b?.region || b?.country || "") === catRegion;
+    });
+    return search.find(pool, catQ, (p) => {
+      const b = byId.get(p.bath_id);
+      return search.index(b?.name, [p.found_name, p.city, p.address, b?.region, b?.country, ...(b ? dirWho(b).map(([n]) => n) : [])], p.bath_id);
+    }, { fuzzy });
+  }
+  const catalogBatch = () => catalogRows(false).filter((p) => p.status === "new" && catGroup(p) === "sure");
   function renderCat() {
     if (!cat) {
       if (catLoading) return;
@@ -4320,8 +4463,8 @@
     const regions = [...new Set(cat.map((p) => byId.get(p.bath_id)).filter(Boolean).map((b) => b.region || b.country).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru"));
     if ($("#catRegion").options.length !== regions.length + 1)
       $("#catRegion").innerHTML = `<option value="">Все регионы</option>` + regions.map((r) => `<option${r === catRegion ? " selected" : ""}>${esc(r)}</option>`).join("");
-    const pass = catPass(), by = {};
-    for (const p of cat) if (pass(p)) (by[catGroup(p)] ||= []).push(p);
+    const by = {};
+    for (const p of catalogRows()) (by[catGroup(p)] ||= []).push(p);
     if (!catTab || !CAT_TABS.some(([t]) => t === catTab)) catTab = ["type", "sure", "check", "region", "flag", "doubt"].find((t) => by[t]?.length) || "sure";
     $("#catTabs").innerHTML = CAT_TABS.map(([t, l]) => `<button type="button" role="tab" data-tab="${t}" aria-pressed="${t === catTab}">${l}<span class="n">${by[t]?.length || 0}</span></button>`).join("");
     const doneN = cat.filter((p) => p.status !== "new").length;
@@ -4331,7 +4474,8 @@
     $("#catTabNote").textContent = CAT_TABS.find(([t]) => t === catTab)[2];
     const rows = (by[catTab] || []).sort((a, b) => (catTab === "done" ? Date.parse(b.decided_at || 0) - Date.parse(a.decided_at || 0) : b.match - a.match || (byId.get(b.bath_id)?.nAll || 0) - (byId.get(a.bath_id)?.nAll || 0)));
     // пачкой — только уверенные: у них два источника сошлись
-    const batch = catTab === "sure" ? rows.filter((p) => p.status === "new") : [];
+    // Подсказки с опечатками можно разбирать только по одной.
+    const batch = catTab === "sure" ? catalogBatch() : [];
     $("#catBatch").hidden = !batch.length;
     $("#catBatch").innerHTML = !batch.length ? "" : catAsk?.batch
       ? `<div class="radar-ask"><span>Принять ${batch.length} ${plural(batch.length, "баню", "бани", "бань")}? Найденные точки станут точными, наши точные рядом не тронем.</span>
@@ -4379,7 +4523,7 @@
     if (act === "cancel") { catAsk = null; return renderCat(); }
     if (act === "batch") { catAsk = { batch: true }; return renderCat(); }
     if (act === "batch-go") {
-      const pass = catPass(), list = cat.filter((x) => x.status === "new" && catGroup(x) === "sure" && pass(x));
+      const list = catalogBatch();
       b.disabled = true;
       try { await catDo(list, "accept"); catUndo(list, `Принято ${list.length} ${plural(list.length, "баня", "бани", "бань")}`); }
       catch (err) { b.disabled = false; toast("Не получилось: " + err.message); }

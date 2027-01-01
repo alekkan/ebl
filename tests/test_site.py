@@ -746,6 +746,9 @@ with sync_playwright() as pw:
         s.page.click("#addVisitBtn")
         check("участнику «Кто» не выбрать — поход только за себя, и поля «Кто» у него нет",
               s.js("() => document.getElementById('vPlayer').disabled && document.getElementById('vPlayerHint').hidden && document.getElementById('vPlayerField').hidden"))
+        s.page.fill("#vBathQ", "dfcbktdcrbt")
+        s.page.press("#vBathQ", "ArrowDown")
+        check("подсказки похода: раскладка и выбор стрелкой", s.page.is_visible(f'#vSuggest .key-hit[data-id="{bath}"]'))
         s.page.fill("#vBathQ", "Василевские")
         s.page.click(f'#vSuggest button[data-id="{bath}"]')
         s.page.press("#vDate", "Enter")
@@ -1778,6 +1781,11 @@ with sync_playwright() as pw:
         check("кнопка в поиске открывает шторку фильтров: сезон кнопками, страна, «Все» и участник",
               s.js("() => ['fSeasonSeg', 'fCountry', 'fPlayer', 'fWhoAll'].every((id) => document.getElementById(id).closest('#filtModal') && document.getElementById(id).offsetParent)"))
         s.no_clip("шторка фильтров на телефоне", "#filtModal .sheet")
+        s.page.tap("#fPlayer + .find-choice")
+        s.page.fill("#choiceQ", "shurik")
+        s.page.press("#choiceQ", "Enter")
+        check("поиск в выборе участника работает с транслитом", s.page.input_value("#fPlayer") == "Шурик")
+        s.page.tap("#fWhoAll")
         s.page.click('#fSeasonSeg [data-v="2026"]'); s.page.click("#filtShow")
         check("после закрытия фильтров фокус вернулся на кнопку", s.js("() => document.activeElement.id === 'filtBtn'"))
         check("…выбрал «Были в 2026» — шторка закрылась, на кнопке фильтров «1»",
@@ -2238,6 +2246,13 @@ with sync_playwright() as pw:
         s.page.click('#feedFilter button[data-f="mine"]')
         check("лента: в «Моих» итогов недели нет", not s.js(fw_txt))
         s.page.click('#feedFilter button[data-f="all"]')
+        s.page.fill("#feedQ", "нет такой бани 987654321")
+        s.page.wait_for_selector("#clearFeed", timeout=3000)
+        s.page.fill("#feedQ", f"https://ebl.su/#bath={bath}")
+        s.page.wait_for_selector(f'[data-cmt-open="{cmv}"]', timeout=3000)
+        check("лента: по ссылке остался поход с комментариями, без итогов недели", not s.js(fw_txt) and cm_n(s) > 0)
+        s.page.fill("#feedQ", "")
+        s.page.wait_for_selector(".f-week", timeout=3000)
         s.no_clip("Комментарии на телефоне", "#view-feed"); s.nav_free("Комментарии на телефоне")
         s.page.click(f'[data-cmt-del^="{cmv}:"]')
         for _ in range(30):
@@ -2412,6 +2427,36 @@ with sync_playwright() as pw:
         check("W1: до первых итогов графика нет", not s.page.locator("#standings svg.spark").count())
         s.page.tap('#standings tr[data-player="Шурик"] .table-name')
         check("W1: тап по имени открывает профиль участника", s.page.is_visible("#playerModal") and s.page.inner_text("#playerBody h2") == "Шурик")
+        s.page.tap("#playerModal .x")
+        s.page.set_viewport_size({"width": 320, "height": 680})
+        s.page.fill("#playerQ", "den")
+        check("вне зачёта: точный ник выше совпадения по началу", s.page.locator("#playerHits button").first.get_attribute("data-player") == "Ден")
+        s.page.tap('#playerHits button[data-player="Ден"]')
+        check("профиль до первого похода: выбран 2027, есть переход в 2026",
+              s.page.is_visible(".p-start") and s.page.is_visible('.p-recap[data-year="2026"]')
+              and s.page.locator('.p-years [aria-pressed=true]').get_attribute("data-year") == "2027")
+        check("годы помещаются на узком экране", s.js("""() => [...document.querySelectorAll('.p-years button')].every(b =>
+              b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= innerWidth && b.offsetHeight >= 44)"""))
+        s.page.tap(".p-recap")
+        check("итоги ведут в архив с правильной шапкой", "2026" in s.page.inner_text(".p-head .eyebrow")
+              and s.page.is_visible("#playerBody .stats") and "Пока без походов" not in s.page.inner_text(".p-head"))
+        s.page.tap('.p-years [data-year="all"]')
+        check("в статистике за всё время виден и нулевой год", "2027" in s.page.inner_text("#playerBody .ybars"))
+        s.page.tap('.p-years [data-year="2027"]')
+        check("вернулись в текущий сезон", s.page.is_visible(".p-start"))
+        s.page.tap("#playerModal .x")
+        s.view("map")
+        for q in ["Василевкские", "dfcbktdcrbt", "Москва Васил", "vasilevskie", f"https://ebl.su/#bath={bath}"]:
+            s.page.fill("#q", q)
+            check(f"карта: первый результат по «{q}»", s.page.locator("#list .item").first.get_attribute("data-id") == str(bath))
+        s.page.press("#q", "Enter")
+        s.page.tap("#dYearsBtn")
+        check("в истории бани есть и новый сезон", "2027" in s.page.locator("#dYears p").first.inner_text())
+        check("разряды, ё, диакритика и точные номера", s.js("""() => {
+            const docs = ['Долгопские ВР', 'Баня 12', 'Баня 2', 'Витёк', 'Löyly'].map(n => EBLSearch.index(n));
+            const one = (q, i) => {const a = EBLSearch.find(docs,q,d => d); return a.length === 1 && a[0] === docs[i];};
+            return one('долгопские высший разряд',0) && one('баня 2',2) && one('витек',3) && one('loyly',4);
+        }"""))
         s.clean("первый поход сезона")
         s.close()
 
