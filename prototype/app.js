@@ -1647,6 +1647,8 @@
     ["reg", "Регионы", "Новые регионы и страны, +1 за каждый"]];
   function spark(s, end = curWeek, top = 15) {
     const weeks = Array.from({ length: 12 }, (_, i) => end - 12 + i).filter((w) => w >= 1);
+    // В W1 ещё нет закрытых недель и последней точки графика.
+    if (!weeks.length) return '<span title="Появится после первой недели">—</span>';
     const vals = weeks.map((w) => s.weekPts[w] ?? 0);
     const W = 96, H = 24, step = W / (vals.length - 1 || 1);
     const pts = vals.map((v, i) => `${(i * step).toFixed(1)},${(H - 3 - (v / top) * (H - 6)).toFixed(1)}`);
