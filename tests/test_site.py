@@ -451,15 +451,36 @@ def all_views(s, label, mobile=False):
     s.clean(label)
 
 
+# Полная таблица, хозяева, шапки и выбор годов требуют сыгранного сезона.
+# Берём настоящий пересчёт из архива стенда. Создание походов проверяем на текущей дате.
+def december_boot(route):
+    if route.request.method != "GET":
+        return route.continue_()
+    response = route.fetch()
+    data = response.json()
+    if data["season"] > 2026:
+        data.update(season=2026, standings=december_rows, seasons=[2025, 2024, 2023], week_posts=[])
+        data["counts"] = [c for c in data["counts"] if c[1] <= 2026]
+    route.fulfill(response=response, json=data)
+
+
+december = dict(route=("**/rest/v1/rpc/boot_public*", december_boot),
+                init="Date.now = () => Date.parse('2026-12-31T23:30:00+03:00') + Math.floor(performance.now())")
+
+
 with sync_playwright() as pw:
     url = serve()
     # Chromium из playwright, не установленный Chrome: тот обновляется сам и с Python под Intel идёт через Rosetta (в 20 раз медленнее)
     browser = pw.chromium.launch(headless=True)
     link("Шурик", "shurik_tg"); link("Витёк", "vitek_tg")
     shurik, vitek = session(2002, "Shurik_TG"), session(3003, "vitek_tg")
+    season = req("POST", "/functions/v1/recompute", {})[1]["season"]
+    if season > 2026:
+        december_rows = req("GET", "/rest/v1/season_archive?season=eq.2026&select=standings")[1][0]["standings"]
     # как на бою: портал считает текущую неделю (иначе засчитанный поход этой недели не даст очков)
     cutover = sql("select value #>> '{}' from settings where key = 'cutover_week'")
-    sql("update settings set value = to_jsonb((select max(w) from (values (39)) t(w))) where key = 'cutover_week'")
+    if season == 2026:
+        sql("update settings set value = '39' where key = 'cutover_week'")
     bath = int(sql("select id from baths where name = 'Василевские' limit 1"))
     sql(f"update baths set closed_on = null where id = {bath}")   # упавший прогон мог оставить её закрытой — тогда форма её не предложит
     # следы прошлых прогонов (упавший тест не успел убрать свой поход)
@@ -611,7 +632,7 @@ with sync_playwright() as pw:
         s.close()
 
         print("Гость")
-        s = Site(browser, url, name="guest")
+        s = Site(browser, url, name="guest", **december)
         check("сайт загрузился, кнопка «Войти» на месте", s.js("() => document.getElementById('meBtn').innerText.includes('Войти')"))
         # 16.10: запрос данных уходит из самой страницы, пока качаются скрипты, а ключ — в адресе (без проверки CORS);
         # db.js берёт этот ответ, второго такого же запроса нет
@@ -695,7 +716,7 @@ with sync_playwright() as pw:
         s.close()
 
         print("Участник")
-        s = Site(browser, url, sess=shurik, name="member")
+        s = Site(browser, url, sess=shurik, name="member", **december)
         check("вошёл как Шурик — в шапке аватарка, лента открыта", s.js("() => document.getElementById('meBtn').getAttribute('aria-label') === 'Профиль: Шурик'"))
         all_views(s, "участник")
         s.view("feed")
@@ -719,6 +740,8 @@ with sync_playwright() as pw:
         if s.js("() => !!document.querySelector('.own-grab li[data-bath]')"):
             check("«Отжать шапку»: у каждой бани — сколько ещё походов", s.js("() => [...document.querySelectorAll('.own-grab .hv')].every((x) => /^\\+\\d+$/.test(x.innerText))"))
         check("участнику (не Комиссии) вкладки «Бани» нет", s.js("() => document.querySelector('.nav [data-view=\"dir\"]').hidden"))
+        s.clean("Итоги сезона"); s.close()
+        s = Site(browser, url, sess=shurik, name="member-current")
         # поход через форму: баня из справочника + попутчик
         s.page.click("#addVisitBtn")
         check("участнику «Кто» не выбрать — поход только за себя, и поля «Кто» у него нет",
@@ -1143,8 +1166,8 @@ with sync_playwright() as pw:
         names = s.js("() => [...document.querySelectorAll('#dirTable tbody .dir-bath')].slice(0, 20).map((x) => x.textContent.toLowerCase().replace(/ё/g, 'е'))")
         check("сортировка по заголовку «Баня» — по алфавиту", names == sorted(names, key=lambda x: x), names[:5])
         s.page.click('#dirTable [data-sort="n26"]'); s.page.wait_for_timeout(300)
-        n26 = s.js("() => [...document.querySelectorAll('#dirTable tbody tr')].slice(0, 30).map((r) => parseInt(r.querySelector('td[data-label=\"в 2026\"]').textContent) || 0)")
-        check("сортировка по «2026» — сначала больше походов", n26 == sorted(n26, reverse=True) and n26[0] > 0, n26[:5])
+        n26 = s.js("() => [...document.querySelectorAll('#dirTable tbody tr')].slice(0, 30).map((r) => parseInt(r.querySelector('td[data-label=\"в " + str(season) + "\"]').textContent) || 0)")
+        check("сортировка по текущему году — сначала больше походов", n26 == sorted(n26, reverse=True) and n26[0] > 0, n26[:5])
         s.page.click('#dirTable [data-sort="country"]'); s.page.wait_for_timeout(300)
         cs = s.js("() => [...document.querySelectorAll('#dirTable tbody .dir-country')].slice(0, 40).map((x) => x.textContent.trim().toLowerCase().replace(/ё/g, 'е'))")
         known = [c for c in cs if c != "—"]
@@ -1152,8 +1175,8 @@ with sync_playwright() as pw:
         check("одна строка на баню: высота строки как у одной строки текста",
               s.js("() => Math.max(...[...document.querySelectorAll('#dirTable tbody tr')].slice(0, 20).map((r) => r.getBoundingClientRect().height))") < 48)
         s.page.click('#dirSeason [data-s="no"]'); s.page.wait_for_timeout(300)
-        check("«Не были в 2026» — только бани без походов в этом сезоне",
-              s.js("() => [...document.querySelectorAll('#dirTable tbody td[data-label=\"в 2026\"]')].every((x) => x.textContent.trim() === '—')"))
+        check("«Не были» — только бани без походов в этом сезоне",
+              s.js("() => [...document.querySelectorAll('#dirTable tbody td[data-label=\"в " + str(season) + "\"]')].every((x) => x.textContent.trim() === '—')"))
         s.page.click('#dirSeason [data-s=""]'); s.page.wait_for_timeout(200)
         s.page.fill("#dirQ", "Василевские"); s.page.wait_for_timeout(300)
         row = f'#dirTable tr[data-id="{bath}"]'
@@ -1226,7 +1249,7 @@ with sync_playwright() as pw:
         s.page.click("#addVisitBtn")   # при открытой карточке — поход в эту баню
         check("Комиссии «Кто» можно выбрать", s.js("() => !document.getElementById('vPlayer').disabled && !document.getElementById('vPlayerHint').hidden"))
         s.page.select_option("#vPlayer", "Леха")
-        s.page.fill("#vDate", "2026-10-01T19:00"); s.page.wait_for_timeout(300)
+        s.page.fill("#vDate", f"{season}-01-01T00:00"); s.page.wait_for_timeout(300)
         s.page.click("#vSubmit"); s.page.wait_for_selector("#vSent:not([hidden])", timeout=10000); s.page.click("#vDone")
         fv = sql("select coalesce(max(id), 0) from visits where entered_by = (select id from players where nick = 'Витёк')")
         who = sql(f"select a.nick || '/' || (select string_agg(p.nick, ',' order by p.nick) from visit_players vp join players p on p.id = vp.player_id where vp.visit_id = v.id) "
@@ -1275,7 +1298,7 @@ with sync_playwright() as pw:
             check("карточка среднеточной бани: «точка найдена автоматически — может быть не та баня»",
                   s.js("() => /найдена автоматически/.test(document.querySelector('#drawer .geo-move')?.innerText || '')"))
             s.page.click("#drawer .x"); s.page.fill("#q", "")
-        s.page.select_option("#fPrec", ""); s.page.select_option("#fSeason", "2026"); s.page.wait_for_timeout(300)
+        s.page.select_option("#fPrec", ""); s.page.select_option("#fSeason", str(season)); s.page.wait_for_timeout(300)
         s.clean("Комиссия")
         s.close()
         # Радар (16.10): места из прогона агентов, решает Комиссия; участнику и гостю его нет
@@ -1503,6 +1526,9 @@ with sync_playwright() as pw:
         s.close()
 
         print("Даты в карточках")
+        # Поход из старой таблицы без точной даты в том же году, что и заявка с сайта.
+        undated = sql(f"insert into legacy_visits (bath_id, year, nick, n) select id, {season}, 'Шурик', 1 from baths b "
+                      "where status='ok' and not exists (select from bath_counts where bath_id=b.id) limit 1 returning bath_id").splitlines()[0]
         # ждём строку таблицы, а не надеемся, что она уже нарисована
         open_shurik = "async () => { for (let i = 0; i < 50; i++) { const tr = [...document.querySelectorAll('#standings tbody tr')].find((x) => x.innerText.includes('Шурик')); if (tr) { tr.click(); return true; } await new Promise((r) => setTimeout(r, 100)); } return false; }"
         first_row = "() => document.querySelector('#playerBody .blist button')?.innerText || ''"
@@ -1522,6 +1548,7 @@ with sync_playwright() as pw:
               s.js("() => /Последний раз — сегодня: .*Шурик/.test(document.querySelector('#drawer .last-visit')?.innerText || '')"))
         s.clean("даты в карточках")
         s.close()
+        sql(f"delete from legacy_visits where bath_id={undated} and year={season} and nick='Шурик'")
         s = Site(browser, url, name="guest-dates")
         s.view("table"); s.js(open_shurik)
         check("гостю даты не показываем и говорим, что их видят участники",
@@ -1643,7 +1670,7 @@ with sync_playwright() as pw:
         sql(f"delete from reviews where bath_id = {rtb}"); sql(f"delete from bath_prices where bath_id = {rtb}"); sql(f"delete from bath_beer_prices where bath_id = {rtb}"); sql(f"delete from visits where id = {rtv}"); sql(f"delete from baths where id = {rtb}")
 
         print("Куда сходить за очками: «Я», «Не были в 2026», «Рядом»")
-        s = Site(browser, url, sess=shurik, name="where-to-go")
+        s = Site(browser, url, sess=shurik, name="where-to-go", **december)
         s.ctx.grant_permissions(["geolocation"]); s.ctx.set_geolocation({"latitude": 55.7558, "longitude": 37.6176})
         s.page.click("#fMe"); s.page.select_option("#fSeason", "never"); s.page.wait_for_timeout(500)
         check("«Я» выбирает себя одним нажатием", s.js("() => document.getElementById('fPlayer').value") == "Шурик")
@@ -1667,7 +1694,7 @@ with sync_playwright() as pw:
         s.close()
 
         print("Телефон")
-        s = Site(browser, url, mobile=True, name="mobile-guest")
+        s = Site(browser, url, mobile=True, name="mobile-guest", **december)
         s.no_clip("гость: шапка на телефоне", ".top")
         s.page.click("#meBtn")
         s.page.wait_for_selector("#botLogin", timeout=8000)
@@ -1767,7 +1794,7 @@ with sync_playwright() as pw:
         s.no_clip("Комиссия на телефоне: шапка и меню из шести вкладок", ".top")
         s.clean("Комиссия на телефоне")
         s.close()
-        s = Site(browser, url, sess=shurik, mobile=True, name="mobile-member")
+        s = Site(browser, url, sess=shurik, mobile=True, name="mobile-member", **december)
         check("участник на телефоне: аватарка видна (не белая точка)",
               s.js("() => { const a = document.querySelector('#meBtn .ava'); return !!a && a.getBoundingClientRect().width >= 24; }"))
         all_views(s, "участник на телефоне", mobile=True)
@@ -1938,7 +1965,7 @@ with sync_playwright() as pw:
 
         print("Кубок: вкладка с командами тура, долгая после ответа участника")
         rounds0 = sql("select json_agg(r) from cup_rounds r")
-        sql("update cup_rounds set starts_at = now() - interval '1 day', ends_at = now() + interval '2 days' where n = 1")
+        sql("update cup_rounds set starts_at = now() - interval '4 hours', ends_at = now() + interval '2 days' where n = 1")
         sql("""insert into settings (key, value) select 'long_confirm', json_build_object('from', now() - interval '10 days', 'to', now() + interval '10 days')::jsonb
                on conflict (key) do update set value = excluded.value""")
         for num, nicks in ((91, ("Шурик", "Витёк", "Леха")), (92, ("Ден", "Арс", "Фил"))):
@@ -1957,7 +1984,10 @@ with sync_playwright() as pw:
                 response = route.fetch()
                 data = response.json()
                 standings = data["standings"]
-                leader = next(row for row in standings if row["nick"] == nick)
+                leader = next((row for row in standings if row["nick"] == nick), None)
+                if not leader:
+                    leader = dict(nick=nick, total=0, baths=1, week_baths={"1": 1}, week_pts={})
+                    standings.append(leader)
                 leader["total"] = max(float(row["total"]) for row in standings) + 1
                 route.fulfill(response=response, json=data)
             return "**/rest/v1/rpc/boot_public*", boot
@@ -2067,7 +2097,7 @@ with sync_playwright() as pw:
         sql("delete from settings where key = 'long_confirm'")
 
         print("Кубок: Комиссия подводит итоги тура — жребий, принятие, история; правила кубка")
-        sql("update cup_rounds set starts_at = now() - interval '2 days', ends_at = now() - interval '1 hour' where n = 1")
+        sql("update cup_rounds set starts_at = now() - interval '4 hours', ends_at = now() - interval '1 hour' where n = 1")
         sql("update cup_rounds set starts_at = now() - interval '1 hour', ends_at = now() + interval '2 days' where n = 2")
         for num, nicks in enumerate((("Ден", "Арс", "Alex B"), ("Витёк", "Женёк В", "Миша П"), ("Денис", "Махмуд", "Даня"),
                                      ("Шурик", "Фил", "Данюс"), ("Леха", "Ахмед", "san4ony"), ("Диман", "Хвост", "Симба")), 1):
@@ -2076,7 +2106,7 @@ with sync_playwright() as pw:
         # поход тура 1: после старта тура 2 его походы в сетке должны остаться (30.11 пропадали)
         r1b = sql("insert into baths (name, status, type, country, lat, lng, precision) values ('Тест-Кубок-Тур1', 'ok', 'public', 'Россия', 55.7, 37.6, 'exact') returning id").splitlines()[0]
         r1v = sql(f"""insert into visits (bath_id, entered_at, posted_at, duration_min, created_by, source)
-                      select {r1b}, now() - interval '1 day', now() - interval '1 day', 60, id, 'site' from players where nick = 'Ден' returning id""").splitlines()[0]
+                      select {r1b}, now() - interval '2 hours', now() - interval '2 hours', 60, id, 'site' from players where nick = 'Ден' returning id""").splitlines()[0]
         sql(f"insert into visit_players (visit_id, player_id) select {r1v}, id from players where nick = 'Ден'")
         sql(f"update visits set status = 'ok' where id = {r1v}")
         req("POST", "/functions/v1/recompute", {})
@@ -2086,6 +2116,7 @@ with sync_playwright() as pw:
         check("гость: тур сыгран, итоги за Комиссией; подвести итоги ему нечем",
               "итоги за Комиссией" in s.js("() => document.getElementById('cupTimer').innerText") and s.js("() => document.getElementById('cupNext').hidden"))
         s.view("rules")
+        s.page.select_option("#rSeasonPick", "2026")
         s.page.click('#rulesTabs [data-rules="cup"]')
         check("правила: вкладка «Кубок» — очки кубка и пути, правила чемпионата скрыты",
               s.js("() => document.getElementById('rulesChamp').hidden && !document.getElementById('rulesCup').hidden")
@@ -2190,8 +2221,9 @@ with sync_playwright() as pw:
         s.clean("Комментарии у Комиссии"); s.close()
         sql(f"update visits set status = 'ok' where id = {cmv}")
         # итоги недели в ленте: бот запостил неделю в чат — в ленте запись с пьедесталом
+        req("POST", "/functions/v1/recompute", {})
         fw = sql("select max(wk::int) from standings, jsonb_object_keys(week_baths) wk where (week_baths ->> wk)::int > 0")
-        sql(f"insert into week_posts (season, week, chat_id, posted_at) values (2026, {fw}, 1, now()) on conflict (season, week) do update set posted_at = now()")
+        sql(f"insert into week_posts (season, week, chat_id, posted_at) values ({season}, {fw}, 1, now()) on conflict (season, week) do update set posted_at = now()")
         fw_txt = "() => document.querySelector('#feed .f-week')?.innerText || ''"
         s = Site(browser, url, sess=shurik, mobile=True, name="comments-phone")
         s.view("feed")
@@ -2235,7 +2267,7 @@ with sync_playwright() as pw:
         req("POST", "/functions/v1/recompute", {})
 
         print("Предварительные очки новой бани для всей компании")
-        preview = Site(browser, url, config=SHOWCASE_CONFIG, mobile=True, name="company-preview")
+        preview = Site(browser, url, config=SHOWCASE_CONFIG, mobile=True, name="company-preview", init=december["init"])
         preview.page.click("#addVisitBtn")
         preview.page.fill("#vBathQ", "Тест-Ультра-всей-компании")
         preview.page.click('#vSuggest [data-new]')
@@ -2315,15 +2347,16 @@ with sync_playwright() as pw:
               and rollover["ids"] == ["1", "2", "3"], rollover)
 
         print("Смена года на телефоне")
-        def season_boot(route):
+        def season_boot(route, *, rows=()):
             if route.request.method != "GET":
                 return route.continue_()
             res = route.fetch()
             boot = res.json()
-            boot.update(season=2027, seasons=[2026, 2025, 2024, 2023], standings=[], week_posts=[])
+            boot.update(season=2027, seasons=[2026, 2025, 2024, 2023], standings=rows, week_posts=[])
             route.fulfill(response=res, json=boot)
 
-        s = Site(browser, url, mobile=True, name="december", init="Date.now = () => Date.parse('2026-12-31T23:30:00+03:00')")
+        s = Site(browser, url, mobile=True, name="december", route=december["route"],
+                 init="Date.now = () => Date.parse('2026-12-31T23:30:00+03:00')")
         s.view("table")
         s.page.click('#tMode [data-m="week"]')
         title = s.page.inner_text("#wTitle")
@@ -2364,8 +2397,26 @@ with sync_playwright() as pw:
         s.clean("смена сезона")
         s.close()
 
+        # Достаточно одного засчитанного похода в W1: раньше график падал на пустом списке закрытых недель.
+        first = dict(nick="Шурик", baths=1, total=3, u=1, uu=0, long=0, k=0, pub=1, reg=0,
+                     week_pts={}, week_baths={"1": 1}, week_gain=3)
+        s = Site(browser, url, mobile=True, sess=shurik, name="first-visit",
+                 init="Date.now = () => Date.parse('2027-01-01T16:55:00+03:00') + performance.now()",
+                 route=("**/rest/v1/rpc/boot_public*", functools.partial(season_boot, rows=[first])))
+        item = s.page.locator("#list .item[data-id]").first
+        bid = item.get_attribute("data-id")
+        item.tap()
+        check("W1: тап по бане из списка открывает её карточку", s.page.is_visible("#drawer") and s.page.url.endswith("#bath=" + bid))
+        s.page.tap("#drawer .x:not(.x-share)")
+        s.view("table")
+        check("W1: до первых итогов графика нет", not s.page.locator("#standings svg.spark").count())
+        s.page.tap('#standings tr[data-player="Шурик"] .table-name')
+        check("W1: тап по имени открывает профиль участника", s.page.is_visible("#playerModal") and s.page.inner_text("#playerBody h2") == "Шурик")
+        s.clean("первый поход сезона")
+        s.close()
+
         print("Режим витрины (пустой config.js)")
-        s = Site(browser, url, config=SHOWCASE_CONFIG, name="showcase")
+        s = Site(browser, url, config=SHOWCASE_CONFIG, name="showcase", init=december["init"])
         all_views(s, "витрина")
         check("витрина: кубка нет — вкладка «Кубок» в таблице скрыта", s.js("() => document.querySelector('#tMode [data-m=\"cup\"]').hidden"))
         s.view("feed")

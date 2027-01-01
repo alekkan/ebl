@@ -61,17 +61,23 @@ c = new_code(); sql(f"update login_codes set expires_at = now() - interval '1 se
 check("код живёт 10 минут", poll(c)[0] == 410)
 
 print("Права")
-req("POST", "/functions/v1/recompute", {})  # после db reset таблица пустая — считаем её из остатка
+# В январе таблица пуста до первого похода. Даём ей участника и проверяем чтение его строки.
+entered = datetime.fromtimestamp(now(), timezone(timedelta(hours=3)))
+season = entered.year
+first = sql("insert into visits (bath_id, entered_at, duration_min, created_by, status) select 3, now(), 120, id, 'ok' from players where nick='Арс' returning id").splitlines()[0]
+sql(f"insert into visit_players (visit_id,player_id) select {first},created_by from visits where id={first}")
+req("POST", "/functions/v1/recompute", {})
 me, vit, leha = player_id("Шурик"), player_id("Витёк"), player_id("Леха")
-check("аноним видит таблицу", len(req("GET", "/rest/v1/standings?select=nick")[1]) > 0)
+check("аноним видит таблицу", {"nick": "Арс"} in req("GET", "/rest/v1/standings?select=nick")[1])
 s, bp = req("GET", "/rest/v1/rpc/boot_public")
 check("всё общее для первого экрана — одним запросом и гостю: бани, посещения, таблица, отзывы, цены, пиво, участники, кубок, итоги недель, сезоны архива",
-      s == 200 and isinstance(bp, dict) and bp.get("season") == 2026 and set(bp) == {"season", "baths", "counts", "standings", "reviews", "prices", "beer", "players", "cup", "week_posts", "seasons"}
-      and len(bp["baths"]) > 100 and len(bp["counts"]) > 100 and len(bp["standings"]) > 0 and len(bp["players"]) > 0, (s, list(bp) if isinstance(bp, dict) else bp))
+      s == 200 and isinstance(bp, dict) and bp.get("season") == season and set(bp) == {"season", "baths", "counts", "standings", "reviews", "prices", "beer", "players", "cup", "week_posts", "seasons"}
+      and len(bp["baths"]) > 100 and len(bp["counts"]) > 100 and any(r["nick"] == "Арс" for r in bp["standings"]) and len(bp["players"]) > 0, (s, list(bp) if isinstance(bp, dict) else bp))
+sql(f"delete from visits where id={first}")
 # архив сезонов (24.11): список сезонов — в первом запросе, сам сезон гость читает по запросу, писать в архив не может
 sa = req("GET", "/rest/v1/season_archive?season=eq.2025&select=season,standings,cup,rules")[1]
-check("архив: сезоны 2025–2023 в списке; гостю виден снимок — 33 участника, первый Ден с 662,6, обладатели кубка, 17 пунктов положения",
-      bp["seasons"] == [2025, 2024, 2023] and len(sa) == 1 and len(sa[0]["standings"]) == 33 and sa[0]["standings"][0]["nick"] == "Ден" and sa[0]["standings"][0]["total"] == 662.6
+check("архив: в списке все завершённые сезоны с 2023 года; гостю виден снимок — 33 участника, первый Ден с 662,6, обладатели кубка, 17 пунктов положения",
+      bp["seasons"] == list(range(season - 1, 2022, -1)) and len(sa) == 1 and len(sa[0]["standings"]) == 33 and sa[0]["standings"][0]["nick"] == "Ден" and sa[0]["standings"][0]["total"] == 662.6
       and sa[0]["cup"]["winners"] == ["Хвост", "Денис"] and len(sa[0]["rules"]["items"]) == 17, bp["seasons"])
 check("архив: гость не может его править", req("PATCH", "/rest/v1/season_archive?season=eq.2025", {"cup": None})[0] in (401, 403))
 check("…отклонённые бани в нём гостю не видны, как и в обычном запросе", all(b["status"] != "rejected" for b in bp["baths"]))
@@ -86,7 +92,8 @@ check("поход от чужого имени запрещён",
       req("POST", "/rest/v1/visits", {"bath_id": 3, "entered_at": "2026-09-26T10:00:00+03", "duration_min": 120, "created_by": vit}, token=shurik)[0] == 403)
 
 print("Поход, модерация и очки")
-sql("update settings set value = '39' where key = 'cutover_week'")  # чтобы тестовый поход этой недели считал портал
+if season == 2026:
+    sql("update settings set value = '39' where key = 'cutover_week'")  # чтобы тестовый поход этой недели считал портал
 # хвосты упавших прогонов (бот и бэкенд падают на первой ошибке, не убрав свои походы в тестовую баню) — сначала убираем:
 # иначе очки «уникальной» и компании считаются уже не с нуля (20.10). Сид стенда старше суток — его не трогаем
 sql("delete from visits where bath_id = 5 and created_at > now() - interval '1 day'")
@@ -94,7 +101,7 @@ sql("delete from visits where bath_id = 5 and created_at > now() - interval '1 d
 req("POST", "/functions/v1/recompute", {})
 before = {n: float(sql(f"select total from standings where nick='{n}'") or 0) for n in ("Шурик", "Витёк", "Леха")}
 gain0 = {n: float(sql(f"select week_gain from standings where nick='{n}'") or 0) for n in before}
-s, v = req("POST", "/rest/v1/visits", {"bath_id": 5, "entered_at": "2026-09-26T12:00:00+03", "duration_min": 180, "created_by": me},
+s, v = req("POST", "/rest/v1/visits", {"bath_id": 5, "entered_at": entered.isoformat(), "duration_min": 180, "created_by": me},
            token=shurik, headers={"Prefer": "return=representation"})
 check("Шурик отмечает поход", s == 201, v)
 vid = v[0]["id"]
@@ -157,7 +164,7 @@ if s == 201: sql(f"delete from visits where id = {v[0]['id']}")
 print("Поход с сайта одной транзакцией")
 future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
 def submit(token, **kw):
-    body = {"p_bath_id": None, "p_new_bath": None, "p_bath_type": None, "p_entered_at": "2026-09-26T12:00:00+03:00",
+    body = {"p_bath_id": None, "p_new_bath": None, "p_bath_type": None, "p_entered_at": entered.isoformat(),
             "p_duration_min": 120, "p_companions": [], **kw}
     return req("POST", "/rest/v1/rpc/submit_visit", body, token=token)
 check("без входа нельзя", submit(None, p_bath_id=22)[0] in (401, 403))
@@ -166,7 +173,7 @@ check("без привязки к нику нельзя", s >= 400 and "учас
 check("баня — ровно одна: из справочника или новая", submit(shurik)[0] >= 400 and submit(shurik, p_bath_id=22, p_new_bath={"name": "Баня Х"})[0] >= 400)
 check("меньше часа, заход в будущем, не этот сезон — не принимается",
       submit(shurik, p_bath_id=22, p_duration_min=30)[0] >= 400 and submit(shurik, p_bath_id=22, p_entered_at=future)[0] >= 400
-      and submit(shurik, p_bath_id=22, p_entered_at="2025-06-01T12:00:00+03:00")[0] >= 400)
+      and submit(shurik, p_bath_id=22, p_entered_at=f"{season-1}-12-31T23:59:00+03:00")[0] >= 400)
 submit(shurik, p_new_bath={"name": "Баня-призрак"}, p_duration_min=30)
 check("сорвалось — и новой бани не осталось", sql("select count(*) from baths where name = 'Баня-призрак'") == "0")
 sql("update baths set type = null where id = 22")
@@ -193,14 +200,14 @@ sql(f"delete from visits where id in ({v2}, {r['visit_id']})"); sql(f"delete fro
 print("Комиссия заводит поход за участника (только на сайте)")
 s, r = submit(shurik, p_bath_id=22, p_player=vit)
 check("участник за другого — нельзя", s >= 400 and "только Комиссия" in str(r), r)
-s, r = submit(vitek, p_bath_id=22, p_player=me, p_entered_at="2026-09-27T12:00:00+03:00", p_companions=[leha])
+s, r = submit(vitek, p_bath_id=22, p_player=me, p_companions=[leha])
 check("Комиссия заводит поход Шурика, сама в бане не была", s == 200, (s, r))
 v3 = r.get("visit_id")
 check("поход — Шурика, внёс Витёк, ждёт Комиссию",
       sql(f"select (created_by = '{me}') || '/' || (entered_by = '{vit}') || '/' || status from visits where id = {v3}") == "true/true/pending")
 check("в компании Шурик и Леха, Витька нет",
       sql(f"select string_agg(p.nick, ',' order by p.nick) from visit_players vp join players p on p.id = vp.player_id where visit_id = {v3}") == "Леха,Шурик")
-s, r = submit(vitek, p_bath_id=22, p_entered_at="2026-09-28T12:00:00+03:00")
+s, r = submit(vitek, p_bath_id=22)
 v4 = r.get("visit_id")
 check("за себя Комиссия — как все, без пометки «внёс»", s == 200 and sql(f"select entered_by is null from visits where id = {v4}") == "t", (s, r))
 s, v = req("POST", "/rest/v1/visits", {"bath_id": 22, "entered_at": "2026-09-29T12:00:00+03", "duration_min": 120, "created_by": me, "entered_by": vit},
@@ -224,7 +231,8 @@ sql(f"update baths set status = 'ok', type = {t23 if t23 == 'null' else repr(t23
 
 print("Повтор бани в те же сутки")
 # движок сам не срезает (баню часто кидают за прошлый день): засчитала Комиссия оба похода — очки за оба
-sql("update settings set value = '39' where key = 'cutover_week'")
+if season == 2026:
+    sql("update settings set value = '39' where key = 'cutover_week'")
 sh = player_id("Шурик")
 r1 = sql(f"insert into visits (bath_id, entered_at, duration_min, created_by, status) values (9, date_trunc('day', now() at time zone 'Europe/Moscow') at time zone 'Europe/Moscow' + interval '10 hours', 120, '{sh}', 'ok') returning id").splitlines()[0]
 r2 = sql(f"insert into visits (bath_id, entered_at, duration_min, created_by, status) values (9, date_trunc('day', now() at time zone 'Europe/Moscow') at time zone 'Europe/Moscow' + interval '11 hours', 120, '{sh}', 'ok') returning id").splitlines()[0]
@@ -232,7 +240,9 @@ sql(f"insert into visit_players (visit_id, player_id) values ({r1}, '{sh}'), ({r
 req("POST", "/functions/v1/recompute", {})
 check("два засчитанных похода в одну баню за сутки — очки за оба (решает Комиссия, не движок)",
       sql(f"select count(*) from visit_points where visit_id in ({r1}, {r2})") == "2")
-sql(f"delete from visits where id in ({r1}, {r2})"); sql("update settings set value = '40' where key = 'cutover_week'")
+sql(f"delete from visits where id in ({r1}, {r2})")
+if season == 2026:
+    sql("update settings set value = '40' where key = 'cutover_week'")
 req("POST", "/functions/v1/recompute", {})
 
 print("Новая баня и отказ по походу")
@@ -439,7 +449,8 @@ sql(f"delete from visit_photos where visit_id = {vid}")
 
 # убираем за собой: иначе следующий прогон упрётся в «одна баня в сутки»
 sql(f"delete from visits where id = {vid}")
-sql("update settings set value = '40' where key = 'cutover_week'")
+if season == 2026:
+    sql("update settings set value = '40' where key = 'cutover_week'")
 req("POST", "/functions/v1/recompute", {})
 
 print("Радар — только Комиссии")
@@ -896,6 +907,9 @@ check("удалили поход — комментарии ушли с ним",
 # Репетиция полуночи в транзакции. Часы подменены только в этой копии функции до rollback.
 rollover = sql("""
 begin;
+update settings set value='2026' where key='season';
+update settings set value='40' where key='cutover_week';
+delete from settings where key='cutover_2026';
 do $$
 begin
   execute replace(pg_get_functiondef('public.apply_seasons(int,jsonb,jsonb,jsonb)'::regprocedure),
@@ -915,7 +929,7 @@ rollback;
 """)
 check("полночь по Москве — январь пустой, декабрь в архиве и ленте обновляется без дубля", "январь" in rollover, rollover)
 print("Итоги недели в ленту: какие недели бот запостил — в boot_public, сама таблица закрыта")
-sql("insert into week_posts (season, week, chat_id) values (2026, 3, 1), (2025, 4, 1) on conflict do nothing")
+sql(f"insert into week_posts (season, week, chat_id, posted_at) values ({season}, 3, 1, now()), ({season-1}, 4, 1, '{season-1}-02-01') on conflict do nothing")
 wp = req("GET", "/rest/v1/rpc/boot_public")[1]["week_posts"]
 check("в boot_public — недели этого сезона с временем поста, без чата и сообщения",
       [set(w) for w in wp if w["week"] == 3] == [{"week", "posted_at"}] and not [w for w in wp if w["week"] == 4], wp)

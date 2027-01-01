@@ -331,6 +331,10 @@ check("после сбоя фото из ленты попадает в засч
 sql(f"delete from visits where id = {dm}")
 
 print("Компания — явный выбор")
+# В начале сезона лидеров может ещё не быть. Два реальных кандидата из недавнего совместного похода.
+recent = sql("insert into visits (bath_id, entered_at, duration_min, status, created_by) "
+             "select 3, now() - interval '3 days', 120, 'ok', id from players where nick='Леха' returning id").splitlines()[0]
+sql(f"insert into visit_players (visit_id, player_id) select {recent}, id from players where nick in ('Леха', 'Ден', 'Фил')")
 den = sql("select id from players where nick = 'Ден'")
 state = lambda who=ME: json.loads(sql(f"select state from bot_sessions where tg_id = {who}") or "null") or {}
 st = case("@eblsu_bot Василевские 2ч", 80)
@@ -363,6 +367,8 @@ check("и можно отметить ещё кого-то — кнопки с �
 card("send", cid="n2")
 check("один человек отмечен — «В Комиссию» сразу отправляет", sql(f"select count(*) from bot_sessions where tg_id = {ME}") == "0")
 sql("delete from visits where id = (select max(v.id) from visits v join players p on p.id = v.created_by where p.nick = 'Леха' and v.source = 'bot')")
+
+sql(f"delete from visits where id={recent}")
 
 print("Цена, пиво и пасхалки")
 bath = "(select id from baths where name = 'Dublinger')"
@@ -1104,8 +1110,9 @@ sql(f"insert into legacy_visits (bath_id, year, nick, n) values ({ab2}, 2024, '�
 for b in (ab1, ab2, ab3):
     sql(f"insert into catalog_proposals (run, bath_id, match) values ('test-asks', {b}, 20)")
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
-ago3 = sql("select to_char((now() - interval '3 day') at time zone 'Europe/Moscow', 'FMDD FMMM')").split()
-ago3 = f"{ago3[0]} {MONTHS[int(ago3[1]) - 1]}"
+day, month, year, current = sql("select to_char((now() - interval '3 day') at time zone 'Europe/Moscow', 'FMDD FMMM YYYY') "
+                                "|| ' ' || to_char(now() at time zone 'Europe/Moscow', 'YYYY')").split()
+ago3 = f"{day} {MONTHS[int(month) - 1]}" + (f" {year}" if year != current else "")
 asks_run = lambda: req("POST", "/functions/v1/tg-bot?asks=1", {})[1].get("sent")
 dms = lambda seen, who: [p for m, p in TELEGRAM.calls[seen:] if m == "sendMessage" and int(p.get("chat_id") or 0) == who]
 ask_of = lambda b, nick: sql(f"select coalesce(max(id || '|' || coalesce(tg_msg, 0) || '|' || status), '') from point_asks where bath_id = {b} and player_id = (select id from players where nick = '{nick}')").split("|")
