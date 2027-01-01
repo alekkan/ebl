@@ -1110,8 +1110,9 @@ sql(f"insert into legacy_visits (bath_id, year, nick, n) values ({ab2}, 2024, '�
 for b in (ab1, ab2, ab3):
     sql(f"insert into catalog_proposals (run, bath_id, match) values ('test-asks', {b}, 20)")
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
-ago3 = sql("select to_char((now() - interval '3 day') at time zone 'Europe/Moscow', 'FMDD FMMM')").split()
-ago3 = f"{ago3[0]} {MONTHS[int(ago3[1]) - 1]}"
+day, month, year, current = sql("select to_char((now() - interval '3 day') at time zone 'Europe/Moscow', 'FMDD FMMM YYYY') "
+                                "|| ' ' || to_char(now() at time zone 'Europe/Moscow', 'YYYY')").split()
+ago3 = f"{day} {MONTHS[int(month) - 1]}" + (f" {year}" if year != current else "")
 asks_run = lambda: req("POST", "/functions/v1/tg-bot?asks=1", {})[1].get("sent")
 dms = lambda seen, who: [p for m, p in TELEGRAM.calls[seen:] if m == "sendMessage" and int(p.get("chat_id") or 0) == who]
 ask_of = lambda b, nick: sql(f"select coalesce(max(id || '|' || coalesce(tg_msg, 0) || '|' || status), '') from point_asks where bath_id = {b} and player_id = (select id from players where nick = '{nick}')").split("|")
