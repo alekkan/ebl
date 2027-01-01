@@ -208,17 +208,9 @@
           <div class="seg filt-seg" id="fSeasonSeg" role="radiogroup" aria-label="Сезон">
             <button type="button" data-v="all" aria-pressed="true" class="wide">Все бани</button>
             <button type="button" data-v="never" aria-pressed="false" class="wide">Не были в <span data-season>2026</span></button>
-            <button type="button" data-v="2026" aria-pressed="false">2026</button>
-            <button type="button" data-v="2025" aria-pressed="false">2025</button>
-            <button type="button" data-v="2024" aria-pressed="false">2024</button>
-            <button type="button" data-v="2023" aria-pressed="false">2023</button>
           </div>
           <select id="fSeason" class="sel" autocomplete="off" aria-label="Сезон">
             <option value="all">Все бани</option>
-            <option value="2026">Были в 2026</option>
-            <option value="2025">Были в 2025</option>
-            <option value="2024">Были в 2024</option>
-            <option value="2023">Были в 2023</option>
             <option value="never">Не были в 2026</option>
           </select>
         </div>
@@ -230,7 +222,7 @@
             <div class="who-pick">
               <button type="button" class="me-pick who-all" id="fWhoAll" aria-pressed="true">Все</button>
               <button type="button" class="me-pick" id="fMe" hidden aria-pressed="false" title="Мои бани">Я</button>
-              <select id="fPlayer" class="sel" autocomplete="off" aria-label="Участник"><option value="">Все участники</option></select>
+              <select id="fPlayer" class="sel" autocomplete="off" aria-label="Участник"><option value="">Участник</option></select>
             </div>
           </div>
         </div>
@@ -290,7 +282,11 @@
         <div class="timer" id="tableTimer"></div>
       </div>
       <!-- сезон (24.11): прошлые — из архива season_archive; без архива (витрина) выбора нет -->
-      <select class="sel season-pick" id="tSeasonPick" aria-label="Сезон" hidden></select>
+      <div class="season-tools">
+        <select class="sel season-pick" id="tSeasonPick" aria-label="Сезон" hidden></select>
+        <label class="searchbox"><svg class="ic"><use href="#i-search"/></svg><input id="playerQ" type="search" placeholder="Найти участника" aria-label="Поиск по всей лиге" aria-controls="playerHits" autocomplete="off"></label>
+      </div>
+      <div id="playerHits" class="player-hits" hidden></div>
       <div class="seg tmode" id="tMode" role="group" aria-label="Зачёт">
         <button type="button" data-m="season" aria-pressed="true">Общий зачёт</button>
         <button type="button" data-m="week" aria-pressed="false">Недельный зачёт</button>
@@ -359,6 +355,7 @@
         <button data-f="mine" aria-pressed="false">Мои</button>
         <button data-f="pending" aria-pressed="false">На проверке</button>
       </div>
+      <label id="feedSearch" class="searchbox" hidden><svg class="ic"><use href="#i-search"/></svg><input id="feedQ" type="search" placeholder="Баня, участник или дата" aria-label="Поиск в ленте" autocomplete="off"></label>
       <div id="secPanel"></div>
       <div class="feed" id="feed"></div>
     </div>
@@ -604,7 +601,7 @@
           <div class="people" id="vComp"></div>
           <div class="comp-more">
             <button type="button" class="linkbtn" id="vCompAll" hidden></button>
-            <input class="inp" id="vCompQ" type="search" placeholder="Найти по нику" autocomplete="off" hidden>
+            <input class="inp" id="vCompQ" aria-label="Поиск попутчиков" type="search" placeholder="Найти по нику" autocomplete="off" hidden>
           </div>
         </div>
 
@@ -721,6 +718,7 @@
 <script src="vendor/leaflet.markercluster.min.js" integrity="sha384-SIh+qcEBNMda8tT+rx66aCBuWtVYMVzRABqhK4eeQh4pjDHoRdVx8nYU4LQ5eGzI" crossorigin="anonymous"></script>
 <script src="vendor/supabase.js" integrity="sha384-Rj26LVGvoeRVR6+mwQmFfcR3QOBEwT+ZmuCWpuiqeTzJpCs0ER4ITAWGb4Hiy3Ok" crossorigin="anonymous"></script>
 <script src="db.js?v=20260926230951"></script>
+<script src="search.js?v=20260926230951"></script>
 <script src="app.js?v=20260926230951"></script>
 </body>
 </html>

@@ -2258,3 +2258,105 @@ path.rd-link { stroke: var(--t-spa); fill: none; opacity: .8; }
 @media (max-width: 760px) {
   .page-head > .me-btn:not(.guest) { right: 3px; }
 }
+
+/* Сезоны профиля: счётчики видны и до первой бани, годы не уезжают за край. */
+#playerBody, .p-body, .p-head > div { min-width: 0; }
+.p-head h2, .p-head .sub { overflow-wrap: anywhere; }
+.p-head .eyebrow { line-height: 1.45; }
+.p-head .eyebrow small { margin-left: 4px; }
+.seg.p-years {
+  grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
+  border-radius: 17px; padding: 5px; gap: 4px; margin-bottom: 10px;
+}
+.seg.p-years button {
+  min-height: 53px; min-width: 0; padding: 6px 2px; border-radius: 12px;
+  font-variant-numeric: tabular-nums; align-content: center;
+}
+.seg.p-years button[aria-pressed=true] {
+  background: var(--oak-deep); color: var(--oak-ink);
+  box-shadow: inset 0 1px 0 #ffffff26, 0 2px 6px #18351726;
+}
+.seg.p-years button[aria-pressed=true] small { color: #e0ecd9; }
+.seg.p-years button:focus-visible, .p-recap:focus-visible, .player-hits button:focus-visible {
+  outline: 3px solid var(--honey); outline-offset: 1px;
+}
+.p-start, .p-recap {
+  display: flex; align-items: center; gap: 14px; padding: 18px; border-radius: 18px; text-align: left;
+}
+.p-start { background: linear-gradient(115deg, var(--oak-soft), var(--panel-2)); }
+.p-start .ic { flex: 0 0 auto; width: 34px; height: 34px; color: var(--oak); }
+.p-start b, .p-recap b { font: 700 16px/1.35 var(--display); letter-spacing: -.015em; }
+.p-start p { margin: 4px 0 0; color: var(--ink-2); font-size: 14px; line-height: 1.45; }
+.p-recap { border: 1px solid var(--line); background: var(--panel); justify-content: space-between; margin-top: -12px; }
+.p-recap small { display: block; font-size: 13px; color: var(--ink-3); margin-bottom: 3px; }
+.p-recap .ic { transform: rotate(-90deg); color: var(--oak); flex: 0 0 auto; }
+.p-recap:active, .player-hits button:active { background: var(--oak-soft); }
+.p-body .ybars { gap: 6px; }
+.p-body .ybars > div { min-width: 0; }
+.p-body .ybars i { background: linear-gradient(var(--oak-lite), var(--oak)); }
+.d-years-btn { min-height: 44px; flex-wrap: wrap; gap: 8px; }
+.d-years-btn b { padding: 3px 8px; background: var(--oak-soft); border-radius: 12px; color: var(--oak-deep); }
+@media (max-width: 760px) {
+  .seg.p-years { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .seg.p-years:has(button:nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .seg.p-years:has(button:nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .seg.p-years:has(button:nth-child(5):last-child) button:last-child { grid-column: span 2; }
+  .p-start, .p-recap { padding: 14px; gap: 12px; }
+  .p-head { gap: 14px; }
+  .p-head h2 { font-size: clamp(24px, 7vw, 30px); }
+  .p-head .sub { font-size: 14px; }
+  .filt-sheet #fSeasonSeg { display: flex; flex-wrap: wrap; }
+  .filt-sheet #fSeasonSeg .wide { flex: 1 1 42%; }
+  .filt-sheet #fSeasonSeg button:not(.wide) { flex: 1 1 48px; font-size: 13px; padding-inline: 3px; }
+}
+
+/* Поиск остаётся в потоке страницы, даже с открытой клавиатурой. */
+.season-tools { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; max-width: 560px; }
+.season-tools .season-pick { min-width: 86px; width: 90px; margin: 0; height: 44px; font-variant-numeric: tabular-nums; }
+.season-tools .searchbox, #feedSearch { min-width: 0; border-radius: 14px; height: 44px; margin: 0; background: var(--panel); }
+.season-tools .searchbox { flex: 1; }
+.season-tools .searchbox input, #feedSearch input { width: 100%; font-size: 16px; }
+#feedSearch { max-width: 560px; margin: 12px 0; }
+.player-hits { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.player-hits button { background: var(--panel); border: 1px solid var(--line); border-radius: 24px; padding: 4px 14px 4px 6px; display: flex; gap: 9px; align-items: center; min-height: 44px; }
+.player-hits > span { color: var(--ink-2); font-size: 14px; }
+.player-hits[hidden], #feedSearch[hidden] { display: none; }
+.suggest button { min-height: 48px; border-radius: 10px; }
+.suggest .sn { overflow-wrap: anywhere; white-space: normal; }
+.suggest small { max-width: 38%; white-space: normal; overflow-wrap: anywhere; text-align: right; }
+.suggest .sn .dot { flex-shrink: 0; }
+button.key-hit { background: var(--oak-soft); box-shadow: inset 0 0 0 2px var(--oak); }
+@media (max-width: 400px) {
+  .season-tools .searchbox { gap: 6px; padding: 0 9px; }
+  .season-tools .searchbox input::placeholder { font-size: 14px; }
+  .suggest button { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .suggest small { max-width: none; text-align: left; padding-left: 28px; }
+}
+#podium:has(> .hint:only-child) { display: block; padding: 18px; text-align: center; border-radius: 16px; background: var(--oak-soft); }
+#podium > .hint:only-child { margin: 0; font-size: 15px; }
+.choice-wrap { display: flex; position: relative; min-width: 0; }
+.choice-wrap > .sel { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.choice-wrap > .sel:not([hidden]) { padding-left: 42px; }
+.find-choice { border: 0; background: transparent; padding: 0; border-radius: 12px; cursor: pointer; display: grid; place-items: center; position: absolute; inset: 0 auto 0 0; width: 42px; color: var(--oak); }
+.find-choice .ic { width: 18px; height: 18px; }
+.sel:is([hidden],:disabled) + .find-choice { display: none; }
+.who-pick .choice-wrap { flex: 1; }
+.dir-tools .choice-wrap { flex: 0 1 200px; }
+.radar-filters .choice-wrap { flex: 0 1 240px; }
+.choice-search { width: min(410px, 94vw); border: none; border-radius: 22px; background: var(--panel); color: var(--ink); padding: 14px; box-shadow: 0 14px 60px #10211838; }
+.choice-search::backdrop { background: #10211866; }
+.choice-search > div:first-child { display: flex; gap: 8px; }
+.choice-search .inp { min-width: 0; height: 46px; font-size: 16px; }
+.choice-search .btn { flex: none; width: 46px; padding: 0; }
+#choiceHits { max-height: 42dvh; margin-top: 8px; overflow: auto; overscroll-behavior: contain; }
+#choiceHits button { border: 0; color: inherit; background: transparent; cursor: pointer; display: flex; width: 100%; align-items: center; justify-content: space-between; min-height: 46px; text-align: left; padding: 8px 12px; border-radius: 12px; }
+#choiceHits button:is([aria-pressed=true],:hover,.key-hit) { background: var(--oak-soft); color: var(--oak-deep); }
+@media (min-width: 901px) {
+  .filt-more .choice-wrap > .sel { padding-left: 28px; max-width: 175px; }
+  .filt-more .find-choice { width: 28px; }
+}
+@media (max-width: 900px) {
+  .filt-sheet .filt-more .choice-wrap > .sel { padding-left: 42px; padding-right: 28px; }
+  .filt-sheet .who-pick .me-pick { min-width: 44px; padding-inline: 12px; }
+  .dir-tools .choice-wrap { flex: 1 1 100%; }
+}
